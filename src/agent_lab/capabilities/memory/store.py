@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Protocol
 from uuid import uuid4
 
 from pydantic import Field
@@ -21,7 +20,6 @@ class MemoryKind(StrEnum):
 class MemoryWriteStatus(StrEnum):
     STORED = "stored"
     APPROVAL_REQUIRED = "approval_required"
-    REJECTED = "rejected"
 
 
 class MemoryRecord(FrozenModel):
@@ -49,14 +47,6 @@ class MemoryWriteResult(FrozenModel):
     status: MemoryWriteStatus
     message: str
     record: MemoryRecord | None = None
-
-
-class MemoryStore(Protocol):
-    def put(self, request: MemoryWrite) -> MemoryWriteResult: ...
-
-    def get(self, namespace: tuple[str, ...], key: str) -> MemoryRecord | None: ...
-
-    def search(self, namespace: tuple[str, ...], query: str) -> tuple[MemoryRecord, ...]: ...
 
 
 class InMemoryStore:

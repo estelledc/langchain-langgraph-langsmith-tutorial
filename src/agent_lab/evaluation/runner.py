@@ -140,8 +140,14 @@ class SuiteRunner:
         )
 
 
-def run_named_suite(root: Path, name: str) -> tuple[SuiteConfig, SuiteReport]:
+def run_named_suite(
+    root: Path,
+    name: str,
+    *,
+    runner: SuiteRunner | None = None,
+) -> tuple[SuiteConfig, SuiteReport]:
     suite_path = root / "evals" / "suites" / f"{name}.yaml"
     config = load_suite(suite_path)
-    report = SuiteRunner(root).run(suite_path)
+    active_runner = runner or SuiteRunner(root)
+    report = active_runner.run(suite_path)
     return config, report

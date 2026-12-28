@@ -1,4 +1,4 @@
-.PHONY: sync format lint typecheck test eval curriculum-check site-check verify
+.PHONY: sync format lint typecheck test eval docs-check verify
 
 sync:
 	uv sync --frozen
@@ -20,11 +20,8 @@ test:
 eval:
 	uv run agent-lab eval --suite fast
 
-curriculum-check:
-	uv run python scripts/check_curriculum.py
-
-site-check:
-	uv run python scripts/check_site.py
+docs-check:
+	uv run python scripts/check_docs.py
 
 verify:
 	uv run agent-lab verify

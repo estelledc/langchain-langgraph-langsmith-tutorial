@@ -1,34 +1,74 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["schema_version", "tracks", "labs"],
+  "required": ["schema_version", "stages", "labs"],
   "properties": {
-    "schema_version": {"const": "agent-lab-curriculum-v1"},
-    "tracks": {"type": "object", "required": ["core", "frontier"]},
+    "schema_version": {"const": "agent-lab-curriculum-v2"},
+    "stages": {
+      "type": "object",
+      "required": ["foundations", "runtimes", "knowledge", "delivery"],
+      "additionalProperties": {
+        "type": "object",
+        "required": ["title", "description"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1},
+          "description": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": false
+      }
+    },
     "labs": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
         "required": [
-          "id", "order", "track", "title", "status", "prerequisites",
-          "summary", "question", "artifact", "references", "capabilities",
-          "expected_trace", "failure_cases", "acceptance", "eval_suites"
+          "id",
+          "order",
+          "stage",
+          "title",
+          "status",
+          "prerequisites",
+          "summary",
+          "question",
+          "artifact",
+          "references",
+          "capabilities",
+          "naive_failure",
+          "io_flow",
+          "worked_example",
+          "expected_trace",
+          "run_command",
+          "expected_behavior",
+          "failure_cases",
+          "acceptance",
+          "eval_targets",
+          "tradeoffs"
         ],
         "properties": {
-          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]+$"},
+          "id": {"type": "string", "pattern": "^[0-9]{2}-[a-z0-9-]+$"},
           "order": {"type": "integer", "minimum": 0},
-          "track": {"enum": ["core", "frontier"]},
-          "status": {"enum": ["executable", "implemented", "configured", "scaffold"]},
+          "stage": {"enum": ["foundations", "runtimes", "knowledge", "delivery"]},
+          "title": {"type": "string", "minLength": 1},
+          "status": {"enum": ["executable", "implemented", "configured"]},
           "prerequisites": {"type": "array", "items": {"type": "string"}},
+          "summary": {"type": "string", "minLength": 1},
+          "question": {"type": "string", "minLength": 1},
+          "artifact": {"type": "string", "minLength": 1},
           "references": {"type": "array", "minItems": 1, "items": {"type": "string"}},
           "capabilities": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "naive_failure": {"type": "string", "minLength": 1},
+          "io_flow": {"type": "string", "minLength": 1},
+          "worked_example": {"type": "string", "minLength": 1},
           "expected_trace": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "run_command": {"type": "string", "minLength": 1},
+          "expected_behavior": {"type": "string", "minLength": 1},
           "failure_cases": {"type": "array", "minItems": 1, "items": {"type": "string"}},
           "acceptance": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-          "eval_suites": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+          "eval_targets": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "tradeoffs": {"type": "string", "minLength": 1}
         },
-        "additionalProperties": true
+        "additionalProperties": false
       }
     }
   },

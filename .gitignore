@@ -4,50 +4,31 @@
 # uv / Python environment
 .venv/
 
-# Python 编译产物
+# Python 编译与测试产物
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .Python
 .coverage
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
 
 # 打包产物
 *.egg-info/
 dist/
 build/
 
-# 向量库本地文件
-*.faiss
-*.pkl
-
-# macOS
+# macOS & IDE
 .DS_Store
-
-# IDE
 .vscode/
 .idea/
 
 # Jupyter
 .ipynb_checkpoints/
 
-# Jekyll / GitHub Pages 本地构建产物
-_site/
-.sass-cache/
-.jekyll-cache/
-.jekyll-metadata
-vendor/
-
 # 运行时评测与验证产物
 evals/reports/*.json
 verification-passport.json
 .langgraph_api/
-
-# 学习者主战场——你写的代码不进 git
-_scratch/*
-# 但保留 README 和 journal 目录骨架 + 作者提供的示例日志
-!_scratch/README.md
-!_scratch/journal/
-_scratch/journal/*
-!_scratch/journal/.gitkeep
-!_scratch/journal/example-*.md

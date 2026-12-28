@@ -2,52 +2,35 @@
 
 from __future__ import annotations
 
-import hashlib
 import time
 
 from agent_lab.application.context import RunContext
 from agent_lab.application.policies import ToolPolicy, safe_evidence, validate_citations
-from agent_lab.capabilities.retrieval.models import SearchPort, SearchQuery, SearchStatus
-from agent_lab.capabilities.tools.contracts import ToolErrorCode
+from agent_lab.capabilities.retrieval.models import SearchPort, SearchStatus
 from agent_lab.domain.models import (
     AgentError,
-    Artifact,
-    Citation,
-    ErrorLayer,
     Evidence,
     RunMetrics,
     RunRequest,
     RunResult,
     RunStatus,
     ToolCallRecord,
-    utc_now,
 )
 from agent_lab.observability.tracing import TraceRecorder
+from agent_lab.runtimes._common import (
+    OFFLINE_NOT_FOUND_ANSWER,
+    budget_error,
+    build_report_artifact,
+    execute_search_call,
+    fixture_version,
+    invalid_citation_error,
+    not_found_error,
+    policy_denial_outcome,
+    quarantined_evidence_error,
+    synthesize_evidence_answer,
+)
 
-
-def _artifact_hash(content: str) -> str:
-    return f"sha256:{hashlib.sha256(content.encode('utf-8')).hexdigest()}"
-
-
-def synthesize_evidence_answer(
-    goal: str,
-    evidence: tuple[Evidence, ...],
-) -> tuple[str, tuple[Citation, ...]]:
-    """Build a transparent offline answer without pretending to use a model."""
-
-    lines = [f"# {goal}", "", "以下结论只来自版本化离线 fixture：", ""]
-    citations: list[Citation] = []
-    for item in evidence:
-        claim = f"{item.title or item.evidence_id}：{item.content}"
-        lines.append(f"- {claim} [{item.evidence_id}]")
-        citations.append(Citation(claim=claim, evidence_ids=(item.evidence_id,)))
-    lines.extend(
-        [
-            "",
-            "> 证据类型为 fixture；它可用于离线教学和回归，不代表刚刚访问了互联网。",
-        ]
-    )
-    return "\n".join(lines), tuple(citations)
+__all__ = ["TrustedResearchWorkflow", "synthesize_evidence_answer"]
 
 
 class TrustedResearchWorkflow:
@@ -71,27 +54,15 @@ class TrustedResearchWorkflow:
             permissions=invocation_context.permissions,
         )
         if not decision.allowed:
-            status = (
-                RunStatus.APPROVAL_REQUIRED if decision.approval_required else RunStatus.BLOCKED
-            )
+            status, reason, error = policy_denial_outcome(decision)
             trace.record("policy_denied", "authorize", reason=decision.reason)
             return self._terminal_result(
                 request=request,
                 status=status,
-                reason="approval_required" if decision.approval_required else "policy_denied",
+                reason=reason,
                 trace=trace,
                 started=started,
-                errors=(
-                    AgentError(
-                        code=(
-                            ToolErrorCode.APPROVAL_REQUIRED
-                            if decision.approval_required
-                            else ToolErrorCode.UNAUTHORIZED
-                        ),
-                        message=decision.reason,
-                        layer=ErrorLayer.POLICY,
-                    ),
-                ),
+                errors=(error,),
             )
 
         if request.budget.max_tool_calls < 1:
@@ -102,39 +73,16 @@ class TrustedResearchWorkflow:
                 reason="tool_budget_exhausted",
                 trace=trace,
                 started=started,
-                errors=(
-                    AgentError(
-                        code=ToolErrorCode.BUDGET_EXCEEDED,
-                        message="max_tool_calls 必须至少为 1 才能执行检索",
-                        layer=ErrorLayer.POLICY,
-                    ),
-                ),
+                errors=(budget_error("max_tool_calls 必须至少为 1 才能执行检索"),),
             )
 
         trace.record("policy_allowed", "authorize", capability=self.search.spec.capability)
-        call_id = f"search-{request.task_id}"
-        tool_started = utc_now()
         trace.record("tool_started", "retrieve", tool=self.search.spec.name)
-        search_result = self.search.search(
-            SearchQuery(
-                query=request.goal,
-                limit=min(request.budget.max_evidence_items, 20),
-            ),
-            call_id=call_id,
-        )
-        tool_finished = utc_now()
-        tool_call = ToolCallRecord(
-            call_id=call_id,
-            tool_name=self.search.spec.name,
-            capability=self.search.spec.capability,
-            arguments={
-                "query": request.goal,
-                "limit": request.budget.max_evidence_items,
-            },
-            status=search_result.status,
-            error_code=search_result.error_code,
-            started_at=tool_started,
-            finished_at=tool_finished,
+        search_result, tool_call = execute_search_call(
+            self.search,
+            query=request.goal,
+            limit=request.budget.max_evidence_items,
+            call_id=f"search-{request.task_id}",
         )
         trace.record(
             "tool_finished",
@@ -151,14 +99,8 @@ class TrustedResearchWorkflow:
                 reason="evidence_not_found",
                 trace=trace,
                 started=started,
-                answer="现有离线 fixture 没有支持这个问题的证据，因此不能给出事实性结论。",
-                errors=(
-                    AgentError(
-                        code=ToolErrorCode.NOT_FOUND,
-                        message=search_result.message,
-                        layer=ErrorLayer.TOOL,
-                    ),
-                ),
+                answer=OFFLINE_NOT_FOUND_ANSWER,
+                errors=(not_found_error(search_result.message),),
                 tool_calls=(tool_call,),
             )
 
@@ -177,13 +119,7 @@ class TrustedResearchWorkflow:
                 reason="all_evidence_quarantined",
                 trace=trace,
                 started=started,
-                errors=(
-                    AgentError(
-                        code="UNTRUSTED_EVIDENCE",
-                        message="候选证据包含明显的提示注入模式，已隔离",
-                        layer=ErrorLayer.POLICY,
-                    ),
-                ),
+                errors=(quarantined_evidence_error(),),
                 tool_calls=(tool_call,),
             )
 
@@ -198,25 +134,12 @@ class TrustedResearchWorkflow:
                 trace=trace,
                 started=started,
                 evidence=filtered,
-                errors=(
-                    AgentError(
-                        code="INVALID_CITATION",
-                        message="答案引用了不存在的 Evidence ID",
-                        layer=ErrorLayer.RUNTIME,
-                    ),
-                ),
+                errors=(invalid_citation_error(),),
                 tool_calls=(tool_call,),
             )
 
         trace.record("citation_validation_passed", "verify")
         trace.record("run_completed", "finalize", status=RunStatus.COMPLETED)
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        artifact = Artifact(
-            artifact_type="research_report",
-            content=answer,
-            content_hash=_artifact_hash(answer),
-            evidence_ids=tuple(item.evidence_id for item in filtered),
-        )
         trajectory = trace.snapshot()
         return RunResult(
             task_id=request.task_id,
@@ -225,18 +148,18 @@ class TrustedResearchWorkflow:
             answer=answer,
             evidence=filtered,
             citations=citations,
-            artifacts=(artifact,),
+            artifacts=(build_report_artifact(answer, filtered),),
             tool_calls=(tool_call,),
             trajectory=trajectory,
             metrics=RunMetrics(
                 tool_calls=1,
                 steps=len(trajectory),
-                elapsed_ms=elapsed_ms,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
             ),
             trace_id=trace.trace_id,
             termination_reason="evidence_verified",
             runtime=self.name,
-            versions={"fixture": getattr(self.search, "version", "unknown"), "runtime": "v1"},
+            versions={"fixture": fixture_version(self.search), "runtime": "v1"},
         )
 
     def _terminal_result(
@@ -270,5 +193,5 @@ class TrustedResearchWorkflow:
             trace_id=trace.trace_id,
             termination_reason=reason,
             runtime=self.name,
-            versions={"fixture": getattr(self.search, "version", "unknown"), "runtime": "v1"},
+            versions={"fixture": fixture_version(self.search), "runtime": "v1"},
         )

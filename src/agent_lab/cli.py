@@ -9,9 +9,8 @@ import sys
 from pathlib import Path
 
 from agent_lab.domain.models import RunRequest
-from agent_lab.evaluation.cases import load_suite
 from agent_lab.evaluation.passport import build_passport, write_passport
-from agent_lab.evaluation.runner import SuiteRunner, build_default_service
+from agent_lab.evaluation.runner import SuiteRunner, build_default_service, run_named_suite
 
 
 def project_root() -> Path:
@@ -35,10 +34,8 @@ def run_command(args: argparse.Namespace) -> int:
 
 def eval_command(args: argparse.Namespace) -> int:
     root = project_root()
-    suite_path = root / "evals" / "suites" / f"{args.suite}.yaml"
-    config = load_suite(suite_path)
     runner = SuiteRunner(root)
-    report = runner.run(suite_path)
+    config, report = run_named_suite(root, args.suite, runner=runner)
     if args.report:
         runner.write_report(report, root / args.report)
     passed, failures = runner.gate(report, config)
@@ -63,10 +60,8 @@ def eval_command(args: argparse.Namespace) -> int:
 
 def passport_command(args: argparse.Namespace) -> int:
     root = project_root()
-    suite_path = root / "evals" / "suites" / f"{args.suite}.yaml"
-    config = load_suite(suite_path)
     runner = SuiteRunner(root)
-    report = runner.run(suite_path)
+    config, report = run_named_suite(root, args.suite, runner=runner)
     passed, _ = runner.gate(report, config)
     passport = build_passport(
         root,
@@ -96,8 +91,7 @@ def verify_command(args: argparse.Namespace) -> int:
             "--cov-report=term-missing",
             "--cov-fail-under=85",
         ],
-        [sys.executable, "scripts/check_curriculum.py"],
-        [sys.executable, "scripts/check_site.py"],
+        [sys.executable, "scripts/check_docs.py"],
         ["git", "diff", "--check"],
     ]
     try:

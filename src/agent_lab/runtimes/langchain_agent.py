@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from typing import Any
@@ -16,11 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_lab.application.context import RunContext
 from agent_lab.application.policies import ToolPolicy, safe_evidence, validate_citations
-from agent_lab.capabilities.retrieval.models import SearchPort, SearchQuery
+from agent_lab.capabilities.retrieval.models import SearchPort
 from agent_lab.capabilities.tools.contracts import ToolErrorCode
 from agent_lab.domain.models import (
     AgentError,
-    Artifact,
     Citation,
     ErrorLayer,
     Evidence,
@@ -29,10 +27,19 @@ from agent_lab.domain.models import (
     RunResult,
     RunStatus,
     ToolCallRecord,
-    utc_now,
 )
 from agent_lab.observability.tracing import TraceRecorder
 from agent_lab.prompts import TRUSTED_RESEARCH_PROMPT_VERSION, trusted_research_system_prompt
+from agent_lab.runtimes._common import (
+    budget_error,
+    build_report_artifact,
+    execute_search_call,
+    fixture_version,
+    invalid_citation_error,
+    not_found_error,
+    policy_denial_outcome,
+    quarantined_evidence_error,
+)
 
 
 class ModelCitation(BaseModel):
@@ -77,19 +84,15 @@ class LangChainResearchRuntime:
             permissions=invocation_context.permissions,
         )
         if not decision.allowed:
+            status, reason, error = policy_denial_outcome(decision)
+            trace.record("policy_denied", "authorize", reason=decision.reason)
             return self._error_result(
                 request,
                 trace=trace,
                 started=started,
-                status=(
-                    RunStatus.APPROVAL_REQUIRED if decision.approval_required else RunStatus.BLOCKED
-                ),
-                reason="policy_denied",
-                error=AgentError(
-                    code=ToolErrorCode.UNAUTHORIZED,
-                    message=decision.reason,
-                    layer=ErrorLayer.POLICY,
-                ),
+                status=status,
+                reason=reason,
+                error=error,
             )
         if request.budget.max_model_calls < 1:
             return self._error_result(
@@ -98,11 +101,7 @@ class LangChainResearchRuntime:
                 started=started,
                 status=RunStatus.BLOCKED,
                 reason="model_budget_exhausted",
-                error=AgentError(
-                    code=ToolErrorCode.BUDGET_EXCEEDED,
-                    message="LangChain runtime 需要 max_model_calls >= 1",
-                    layer=ErrorLayer.POLICY,
-                ),
+                error=budget_error("LangChain runtime 需要 max_model_calls >= 1"),
             )
 
         captured: list[Evidence] = []
@@ -113,27 +112,14 @@ class LangChainResearchRuntime:
             """Search versioned offline fixtures; never accesses the live web."""
 
             call_id = f"search-{request.task_id}-{len(calls) + 1}"
-            call_started = utc_now()
-            result = self.search.search(
-                SearchQuery(
-                    query=query,
-                    limit=min(limit, request.budget.max_evidence_items),
-                ),
+            result, record = execute_search_call(
+                self.search,
+                query=query,
+                limit=min(limit, request.budget.max_evidence_items),
                 call_id=call_id,
             )
             captured.extend(result.evidence)
-            calls.append(
-                ToolCallRecord(
-                    call_id=call_id,
-                    tool_name=self.search.spec.name,
-                    capability=self.search.spec.capability,
-                    arguments={"query": query, "limit": limit},
-                    status=result.status,
-                    error_code=result.error_code,
-                    started_at=call_started,
-                    finished_at=utc_now(),
-                )
-            )
+            calls.append(record)
             return json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
 
         middleware: list[Any] = [
@@ -181,17 +167,17 @@ class LangChainResearchRuntime:
         safe = safe_evidence(tuple(captured))
         structured = state.get("structured_response")
         if not safe:
-            search_not_found = calls and calls[-1].error_code == ToolErrorCode.NOT_FOUND
+            search_not_found = bool(calls and calls[-1].error_code == ToolErrorCode.NOT_FOUND)
             return self._error_result(
                 request,
                 trace=trace,
                 started=started,
                 status=RunStatus.UNKNOWN if search_not_found else RunStatus.BLOCKED,
                 reason="evidence_not_found" if search_not_found else "no_safe_evidence",
-                error=AgentError(
-                    code=ToolErrorCode.NOT_FOUND if search_not_found else "UNTRUSTED_EVIDENCE",
-                    message="模型运行没有获得可用于结论的安全证据",
-                    layer=ErrorLayer.TOOL if search_not_found else ErrorLayer.POLICY,
+                error=(
+                    not_found_error("模型运行没有获得可用于结论的安全证据")
+                    if search_not_found
+                    else quarantined_evidence_error("模型运行没有获得可用于结论的安全证据")
                 ),
                 tool_calls=tuple(calls),
             )
@@ -222,11 +208,7 @@ class LangChainResearchRuntime:
                 started=started,
                 status=RunStatus.FAILED,
                 reason="citation_contract_failed",
-                error=AgentError(
-                    code="INVALID_CITATION",
-                    message="模型输出引用了不存在的 Evidence ID",
-                    layer=ErrorLayer.RUNTIME,
-                ),
+                error=invalid_citation_error("模型输出引用了不存在的 Evidence ID"),
                 evidence=safe,
                 tool_calls=tuple(calls),
             )
@@ -235,12 +217,6 @@ class LangChainResearchRuntime:
         trace.record("citation_validation_passed", "verify")
         trajectory = trace.snapshot()
         answer = structured.answer
-        artifact = Artifact(
-            artifact_type="research_report",
-            content=answer,
-            content_hash=f"sha256:{hashlib.sha256(answer.encode('utf-8')).hexdigest()}",
-            evidence_ids=tuple(item.evidence_id for item in safe),
-        )
         model_calls = sum(
             1 for message in state.get("messages", []) if getattr(message, "type", None) == "ai"
         )
@@ -251,7 +227,7 @@ class LangChainResearchRuntime:
             answer=answer,
             evidence=safe,
             citations=citations,
-            artifacts=(artifact,),
+            artifacts=(build_report_artifact(answer, safe),),
             tool_calls=tuple(calls),
             trajectory=trajectory,
             metrics=RunMetrics(
@@ -264,7 +240,7 @@ class LangChainResearchRuntime:
             termination_reason="evidence_verified",
             runtime=self.name,
             versions={
-                "fixture": getattr(self.search, "version", "unknown"),
+                "fixture": fixture_version(self.search),
                 "prompt": TRUSTED_RESEARCH_PROMPT_VERSION,
                 "runtime": "v1",
             },
@@ -300,7 +276,7 @@ class LangChainResearchRuntime:
             termination_reason=reason,
             runtime=self.name,
             versions={
-                "fixture": getattr(self.search, "version", "unknown"),
+                "fixture": fixture_version(self.search),
                 "prompt": TRUSTED_RESEARCH_PROMPT_VERSION,
                 "runtime": "v1",
             },

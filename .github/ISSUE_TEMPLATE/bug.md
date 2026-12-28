@@ -13,7 +13,7 @@ assignees: ''
 - [ ] tool / retrieval / memory
 - [ ] Workflow / LangChain / LangGraph / Deep Agents
 - [ ] dataset / grader / gate
-- [ ] curriculum / site
+- [ ] curriculum / docs
 - [ ] deployment
 
 ## 最小复现

@@ -9,11 +9,12 @@ from typing import Any
 
 import yaml
 
+STAGE_ORDER = ("foundations", "runtimes", "knowledge", "delivery")
+
 STATUS_LABELS = {
-    "executable": "可执行（已完成离线实现与自动化测试）",
-    "implemented": "已实现（代码已就位，真实模型路径需单独配置 API 验证）",
-    "configured": "已配置（本地服务与 CI 配置已就位，线上部署需额外配置鉴权与持久化）",
-    "scaffold": "设计草案（提供问题拆解、数据流与取舍说明，尚未接入默认代码实现）",
+    "executable": "可执行（离线代码与自动化测试已就位）",
+    "implemented": "已实现（离线单测已覆盖，真实模型或可选扩展按需配置验证）",
+    "configured": "已配置（本地图导出与 CI 校验已就位，线上部署需额外配置鉴权与持久化）",
 }
 
 
@@ -24,21 +25,21 @@ def load_curriculum(root: Path) -> dict[str, Any]:
 def render_index(curriculum: dict[str, Any]) -> str:
     labs = sorted(curriculum["labs"], key=lambda item: item["order"])
     lines = [
-        "# Agent Engineering Labs（25 篇实验指南）",
+        f"# Agent Engineering Labs（{len(labs)} 篇可执行实验）",
         "",
-        "这套实验不按框架 API 手册排顺序，而是按真实工程问题推进：先用最简单的离线 Python 流水线把数据结构、工具安全、状态流转、检索引用和自动化评测做扎实，再决定要不要引入更重的框架或前沿扩展。",
+        "这套实验不按框架 API 手册排顺序，而是按真实工程问题推进：先用最简单的离线 Python 流水线把数据结构、工具安全、状态流转、检索引用和自动化评测做扎实，再决定要不要引入更重的运行时或可选扩展。",
         "",
     ]
-    for track_id in ("core", "frontier"):
-        track = curriculum["tracks"][track_id]
-        selected = [item for item in labs if item["track"] == track_id]
+    for stage_id in STAGE_ORDER:
+        stage = curriculum["stages"][stage_id]
+        selected = [item for item in labs if item["stage"] == stage_id]
         lines.extend(
             [
-                f"## {track['title']}",
+                f"## {stage['title']}",
                 "",
-                track["description"],
+                stage["description"],
                 "",
-                "| 实验 | 当前状态 | 核心产物 | 解决什么问题 |",
+                "| 实验 | 状态 | 核心产物 | 解决什么问题 |",
                 "|---|---|---|---|",
             ]
         )
@@ -52,19 +53,16 @@ def render_index(curriculum: dict[str, Any]) -> str:
         [
             "## 状态说明",
             "",
-            "- `executable`：已完成离线代码实现与自动化测试，拉下来直接可跑。",
-            "- `implemented`：核心代码已写好，但涉及外部模型或可选扩展，需要按需安装 extra 或配置 API Key 实测。",
-            "- `configured`：本地服务入口与 CI 校验已配好，不等同于已上线生产环境。",
-            "- `scaffold`：前沿或生产闭环专题，当前提供架构设计、失效模式与取舍分析，不虚标为已完成代码。",
-            "",
-            "> 历史版本说明：早期 4 周 16 篇的 LangChain Tutorial Zero 已归档在 Git 标签 [`v1-legacy`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/tree/v1-legacy)。",
+            "- `executable`：离线代码与自动化测试已完整就位，拉下来无需 API Key 即可运行。",
+            "- `implemented`：核心适配代码与离线 Mock 测试已就位；接入真实大模型或可选扩展时按需安装 extra 验证。",
+            "- `configured`：本地服务入口（`langgraph.json`）与 CI 校验已配好，不等同于已上线生产环境。",
             "",
         ]
     )
     return "\n".join(lines)
 
 
-def _indent_block(text: str) -> list[str]:
+def _strip_block(text: str) -> list[str]:
     return [line.rstrip() for line in text.strip().splitlines()]
 
 
@@ -73,8 +71,10 @@ def render_lab(lab: dict[str, Any]) -> str:
         ", ".join(f"[{item}](../{item}/README.md)" for item in lab["prerequisites"]) or "无"
     )
     reference_lines = [f"- [`{path}`](../../{path})" for path in lab["references"]]
-    io_lines = _indent_block(lab["io_flow"])
-    cmd_lines = _indent_block(lab["run_command"])
+    eval_target_lines = [f"- [`{path}`](../../{path})" for path in lab["eval_targets"]]
+    io_lines = _strip_block(lab["io_flow"])
+    example_lines = _strip_block(lab["worked_example"])
+    cmd_lines = _strip_block(lab["run_command"])
 
     lines = [
         f"# {lab['id']} · {lab['title']}",
@@ -90,7 +90,7 @@ def render_lab(lab: dict[str, Any]) -> str:
         "",
         "## 1. 为什么朴素做法会出问题",
         "",
-        lab["naive_failure"],
+        lab["naive_failure"].strip(),
         "",
         "## 2. 输入 → 处理 / 状态 → 输出",
         "",
@@ -102,7 +102,11 @@ def render_lab(lab: dict[str, Any]) -> str:
         " → ".join(lab["expected_trace"]),
         "```",
         "",
-        "## 3. 代码入口与动手运行",
+        "## 3. 最小可跟算例",
+        "",
+        *example_lines,
+        "",
+        "## 4. 代码入口与动手运行",
         "",
         "相关源码与测试文件：",
         "",
@@ -114,9 +118,9 @@ def render_lab(lab: dict[str, Any]) -> str:
         *cmd_lines,
         "```",
         "",
-        f"**预期现象**：{lab['expected_behavior']}",
+        f"**预期现象**：{lab['expected_behavior'].strip()}",
         "",
-        "## 4. 主动制造失败与检查点",
+        "## 5. 主动制造失败与检查点",
         "",
         "不要只跑正常路径，重点核对以下失败场景：",
         "",
@@ -126,11 +130,13 @@ def render_lab(lab: dict[str, Any]) -> str:
         "",
         *(f"- `{item}`" for item in lab["acceptance"]),
         "",
-        "关联评测集：" + ", ".join(f"`{item}`" for item in lab["eval_suites"]),
+        "对应的测试与评测文件：",
         "",
-        "## 5. 工程代价与取舍",
+        *eval_target_lines,
         "",
-        lab["tradeoffs"],
+        "## 6. 失效边界与工程代价",
+        "",
+        lab["tradeoffs"].strip(),
         "",
         "[返回全部实验目录](../README.md)",
         "",

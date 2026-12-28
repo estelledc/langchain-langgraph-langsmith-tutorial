@@ -96,11 +96,6 @@ markers = [
 [tool.coverage.run]
 branch = true
 source = ["agent_lab"]
-omit = [
-  "src/agent_lab/adapters/*",
-  "src/agent_lab/deployment.py",
-  "src/agent_lab/runtimes/langchain_agent.py",
-]
 
 [tool.coverage.report]
 show_missing = true

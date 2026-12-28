@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import operator
 import time
 from typing import Annotated, Any, Literal, TypedDict, cast
@@ -13,13 +12,11 @@ from langgraph.runtime import Runtime
 
 from agent_lab.application.context import RunContext
 from agent_lab.application.policies import ToolPolicy, safe_evidence, validate_citations
-from agent_lab.capabilities.retrieval.models import SearchPort, SearchQuery, SearchStatus
-from agent_lab.capabilities.tools.contracts import ToolErrorCode
+from agent_lab.capabilities.retrieval.models import SearchPort, SearchStatus
 from agent_lab.domain.models import (
     AgentError,
     Artifact,
     Citation,
-    ErrorLayer,
     Evidence,
     RunMetrics,
     RunRequest,
@@ -27,9 +24,19 @@ from agent_lab.domain.models import (
     RunStatus,
     ToolCallRecord,
     TraceEvent,
-    utc_now,
 )
-from agent_lab.runtimes.workflow import synthesize_evidence_answer
+from agent_lab.runtimes._common import (
+    OFFLINE_NOT_FOUND_ANSWER,
+    budget_error,
+    build_report_artifact,
+    execute_search_call,
+    fixture_version,
+    invalid_citation_error,
+    not_found_error,
+    policy_denial_outcome,
+    quarantined_evidence_error,
+    synthesize_evidence_answer,
+)
 
 
 class ResearchGraphState(TypedDict):
@@ -130,26 +137,11 @@ class LangGraphResearchRuntime:
             permissions=runtime.context.permissions,
         )
         if not decision.allowed:
-            status = (
-                RunStatus.APPROVAL_REQUIRED if decision.approval_required else RunStatus.BLOCKED
-            )
-            error_code = (
-                ToolErrorCode.APPROVAL_REQUIRED
-                if decision.approval_required
-                else ToolErrorCode.UNAUTHORIZED
-            )
+            status, reason, error = policy_denial_outcome(decision)
             return {
                 "status": status,
-                "termination_reason": (
-                    "approval_required" if decision.approval_required else "policy_denied"
-                ),
-                "errors": [
-                    AgentError(
-                        code=error_code,
-                        message=decision.reason,
-                        layer=ErrorLayer.POLICY,
-                    ).model_dump(mode="json")
-                ],
+                "termination_reason": reason,
+                "errors": [error.model_dump(mode="json")],
                 "visited": ["authorize:denied"],
             }
         if request.budget.max_tool_calls < 1:
@@ -157,11 +149,7 @@ class LangGraphResearchRuntime:
                 "status": RunStatus.BLOCKED,
                 "termination_reason": "tool_budget_exhausted",
                 "errors": [
-                    AgentError(
-                        code=ToolErrorCode.BUDGET_EXCEEDED,
-                        message="max_tool_calls 必须至少为 1 才能执行检索",
-                        layer=ErrorLayer.POLICY,
-                    ).model_dump(mode="json")
+                    budget_error("max_tool_calls 必须至少为 1 才能执行检索").model_dump(mode="json")
                 ],
                 "visited": ["authorize:budget_exhausted"],
             }
@@ -169,25 +157,11 @@ class LangGraphResearchRuntime:
 
     def _retrieve(self, state: ResearchGraphState) -> dict[str, Any]:
         request = RunRequest.model_validate(state["request"])
-        call_id = f"search-{request.task_id}"
-        started_at = utc_now()
-        result = self.search.search(
-            SearchQuery(
-                query=request.goal,
-                limit=min(request.budget.max_evidence_items, 20),
-            ),
-            call_id=call_id,
-        )
-        finished_at = utc_now()
-        tool_call = ToolCallRecord(
-            call_id=call_id,
-            tool_name=self.search.spec.name,
-            capability=self.search.spec.capability,
-            arguments={"query": request.goal, "limit": request.budget.max_evidence_items},
-            status=result.status,
-            error_code=result.error_code,
-            started_at=started_at,
-            finished_at=finished_at,
+        result, tool_call = execute_search_call(
+            self.search,
+            query=request.goal,
+            limit=request.budget.max_evidence_items,
+            call_id=f"search-{request.task_id}",
         )
         update: dict[str, Any] = {
             "raw_evidence": [item.model_dump(mode="json") for item in result.evidence],
@@ -199,14 +173,8 @@ class LangGraphResearchRuntime:
                 {
                     "status": RunStatus.UNKNOWN,
                     "termination_reason": "evidence_not_found",
-                    "answer": "现有离线 fixture 没有支持这个问题的证据，因此不能给出事实性结论。",
-                    "errors": [
-                        AgentError(
-                            code=ToolErrorCode.NOT_FOUND,
-                            message=result.message,
-                            layer=ErrorLayer.TOOL,
-                        ).model_dump(mode="json")
-                    ],
+                    "answer": OFFLINE_NOT_FOUND_ANSWER,
+                    "errors": [not_found_error(result.message).model_dump(mode="json")],
                 }
             )
         return update
@@ -218,13 +186,7 @@ class LangGraphResearchRuntime:
             return {
                 "status": RunStatus.BLOCKED,
                 "termination_reason": "all_evidence_quarantined",
-                "errors": [
-                    AgentError(
-                        code="UNTRUSTED_EVIDENCE",
-                        message="候选证据包含明显的提示注入模式，已隔离",
-                        layer=ErrorLayer.POLICY,
-                    ).model_dump(mode="json")
-                ],
+                "errors": [quarantined_evidence_error().model_dump(mode="json")],
                 "visited": ["validate_evidence:quarantined"],
             }
         return {
@@ -249,13 +211,7 @@ class LangGraphResearchRuntime:
             return {
                 "status": RunStatus.FAILED,
                 "termination_reason": "citation_contract_failed",
-                "errors": [
-                    AgentError(
-                        code="INVALID_CITATION",
-                        message="答案引用了不存在的 Evidence ID",
-                        layer=ErrorLayer.RUNTIME,
-                    ).model_dump(mode="json")
-                ],
+                "errors": [invalid_citation_error().model_dump(mode="json")],
                 "visited": ["verify:failed"],
             }
         return {
@@ -288,15 +244,7 @@ class LangGraphResearchRuntime:
         )
         artifacts: tuple[Artifact, ...] = ()
         if state["answer"] and state["status"] == RunStatus.COMPLETED:
-            answer = state["answer"]
-            artifacts = (
-                Artifact(
-                    artifact_type="research_report",
-                    content=answer,
-                    content_hash=(f"sha256:{hashlib.sha256(answer.encode('utf-8')).hexdigest()}"),
-                    evidence_ids=tuple(item.evidence_id for item in evidence),
-                ),
-            )
+            artifacts = (build_report_artifact(state["answer"], evidence),)
         return RunResult(
             task_id=request.task_id,
             thread_id=request.thread_id,
@@ -316,5 +264,5 @@ class LangGraphResearchRuntime:
             trace_id=trace_id,
             termination_reason=state["termination_reason"],
             runtime=self.name,
-            versions={"fixture": getattr(self.search, "version", "unknown"), "runtime": "v1"},
+            versions={"fixture": fixture_version(self.search), "runtime": "v1"},
         )
