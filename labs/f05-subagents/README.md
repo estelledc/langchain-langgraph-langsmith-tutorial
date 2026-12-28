@@ -1,60 +1,61 @@
-# f05-subagents · Subagents
+# f05-subagents · 子 Agent（Subagents）与上下文隔离
 
-> 状态：`scaffold`。当前只有实验合同，不代表能力已实现或验证。
+> 当前状态：`scaffold` — 设计草案（提供问题拆解、数据流与取舍说明，尚未接入默认代码实现）
 
-只为上下文隔离或可测并行收益引入子 Agent。
+只在需要独立上下文窗口或可测并行加速时引入子 Agent，并拿单 Agent 基线做对照。
 
-- 前置：[f04-deep-agents](../f04-deep-agents/)
-- 产物：`architecture comparison`
-- 能力：`subagent-isolation`, `parallel-work`
+- **核心问题**：拆成多个子 Agent 带来的并行收益，是否超过了协调成本和新增的错误面？
+- **前置实验**：[f04-deep-agents](../f04-deep-agents/README.md)
+- **关键产物**：单/多 Agent 对比实验设计（当前为设计草案）
+- **覆盖能力**：`subagent-isolation`, `parallel-work`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**并行收益是否超过协调成本和错误面？**
+把一个本来单 Agent 三步能做完的任务硬拆成“研究员 + 审核员 + 排版员”，结果子 Agent 之间反复传话、互相覆盖修改、重复调同一个搜索工具，成本翻三倍质量反而下降。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：可自然切分为独立子任务的请求
+处理：主 Agent 派发互不重叠的子任务与最小必要上下文 → 各子 Agent 在隔离上下文中独立执行并返回结构化摘要 → 主 Agent 汇总并校验冲突。
+输出：合并后的 `RunResult`（需与单 Agent 基线对比耗时、Token 与准确率）。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 delegate → isolate → join
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `architecture comparison`。实现入口：
+相关源码与测试文件：
 
-- [`docs/adrs/0001-framework-boundaries.md`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/docs/adrs/0001-framework-boundaries.md)
+- [`docs/adrs/0001-framework-boundaries.md`](../../docs/adrs/0001-framework-boundaries.md)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab eval --suite fast
+```
+
+**预期现象**：当前为前沿设计实验；先跑通单 Agent / 单图基线评测，只有当单上下文明显塞不下或串行太慢时再引入子 Agent。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `duplicate-work`
 - `context-leak`
 - `conflicting-output`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `single-agent-baseline`
 - `benefit-measured`
 
-关联 suite：`frontier-subagents-candidate`
+关联评测集：`frontier-subagents-candidate`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+子 Agent 的真正价值是“隔离脏上下文”和“并行跑独立切片”；代价是父子通信损耗、更难复现的并发轨迹以及冲突合并逻辑。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

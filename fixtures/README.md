@@ -1,5 +1,5 @@
 # Fixtures
 
-可执行 fixture 随 Python 包发布，当前源真相为 `src/agent_lab/data/trusted_research.json`。
+离线检索语料随 Python 包一起分发，源文件位于 `src/agent_lab/data/trusted_research.json`。
 
-Fixture 只用于离线教学和回归。新增记录必须包含稳定 ID、来源 URI、观察时间和明确的 `synthetic` trust level；不得把它写成刚刚联网获取的事实。
+这些数据只用于离线学习和回归测试。新增条目时需提供唯一 ID、来源 URI、观察时间，并明确标为 `synthetic` 可信等级，不要假装成实时联网查到的最新资料。

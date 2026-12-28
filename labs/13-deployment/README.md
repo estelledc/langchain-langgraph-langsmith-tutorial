@@ -1,62 +1,65 @@
-# 13-deployment · Agent Server 与发布合同
+# 13-deployment · LangGraph Server 配置与 CI 验证流水线
 
-> 状态：`configured`。部署或集成合同已配置；外部结果以实际 receipt 为准。
+> 当前状态：`configured` — 已配置（本地服务与 CI 配置已就位，线上部署需额外配置鉴权与持久化）
 
-用 langgraph.json 注册图，并把部署前门禁与线上状态分开。
+通过 `langgraph.json` 导出编译好的状态图，并把本地/CI 校验与真正的线上部署状态清楚分开。
 
-- 前置：[12-regression-engineering](../12-regression-engineering/)
-- 产物：`Agent Server blueprint and GitHub Pages workflow`
-- 能力：`agent-server-blueprint`, `pages-deployment`, `release-gate`
+- **核心问题**：本地构建通过、CI 全绿和线上服务真正可用，这三件事之间还差什么？
+- **前置实验**：[12-regression-engineering](../12-regression-engineering/README.md)
+- **关键产物**：langgraph.json、deployment.py 与 GitHub Actions 工作流
+- **覆盖能力**：`agent-server-blueprint`, `ci-verification`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**构建成功、部署请求和线上可用分别需要什么证据？**
+把“本地能跑通”或者“CI 单元测试绿了”直接等同于“生产服务已就绪”，结果上线后才发现缺少鉴权、数据库持久化没配，或者环境变量漏了。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`langgraph.json` 指向 `src/agent_lab/deployment.py:graph`
+处理：导出已编译的 `LangGraphResearchRuntime.graph` 供 `langgraph dev` 加载；GitHub Actions 在 Python 3.11 / 3.13 矩阵上执行 `uv sync --frozen`、`agent-lab verify` 并上传 `verification-passport.json`。
+输出：本地可调试的 Graph 服务入口，以及 CI 产出的可追溯校验产物。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 build → test → deploy → verify
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `Agent Server blueprint and GitHub Pages workflow`。实现入口：
+相关源码与测试文件：
 
-- [`langgraph.json`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/langgraph.json)
-- [`src/agent_lab/deployment.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/deployment.py)
-- [`.github/workflows/pages.yml`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/.github/workflows/pages.yml)
+- [`langgraph.json`](../../langgraph.json)
+- [`src/agent_lab/deployment.py`](../../src/agent_lab/deployment.py)
+- [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab verify
+# 如需本地拉起 LangGraph 调试服务（需先安装可选依赖）：
+# uv sync --extra server && uv run langgraph dev --no-browser
+```
+
+**预期现象**：`agent-lab verify` 依次通过格式、Lint、类型检查、Pytest 覆盖率、课程与文档链接检查和 18 次离线评测；安装 `server` 扩展后可在本地启动调试端口。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `build-only-claimed-live`
 - `missing-persistence`
 - `unverified-url`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `compiled-graph-exported`
 - `deployment-receipt-required`
 
-关联 suite：`trusted-research-fast-v1`
+关联评测集：`trusted-research-fast-v1`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+本地 `inmem` 调试服务启动快、零外部依赖，但进程重启就会丢状态且无鉴权；生产部署必须额外引入外部数据库、队列、限流和线上健康检查。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

@@ -1,61 +1,62 @@
-# 04-middleware-budget · Middleware、Policy 与预算
+# 04-middleware-budget · 权限策略、中间件与预算上限
 
-> 状态：`executable`。离线实现与自动化验收均已接入。
+> 当前状态：`executable` — 可执行（已完成离线实现与自动化测试）
 
-用代码层 middleware 和 policy 限制模型、工具、步骤与权限。
+用纯代码层的 ToolPolicy 和调用预算守住权限、副作用审批与次数上限，绝不依赖 Prompt 自律。
 
-- 前置：[03-langchain-agent](../03-langchain-agent/)
-- 产物：`ToolPolicy and call-limit middleware`
-- 能力：`policy-shell`, `model-budget`, `tool-budget`
+- **核心问题**：为什么“请在 Prompt 里写明不要越权”在工程上根本靠不住？
+- **前置实验**：[03-langchain-agent](../03-langchain-agent/README.md)
+- **关键产物**：ToolPolicy 与预算检查逻辑
+- **覆盖能力**：`policy-shell`, `model-budget`, `tool-budget`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**哪些约束放在 Prompt 里仍然不够？**
+只在 System Prompt 里写“你最多调 3 次工具、没有权限别查库”，一旦遇到复杂上下文或提示注入，模型依然会越权调用或陷入死循环。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`RunRequest(allowed_capabilities, budget)` + `ToolSpec(capability, required_permissions, side_effect)` + `RunContext.permissions`
+处理：`ToolPolicy.authorize()` 依次核对能力白名单、用户权限集合与副作用级别（写操作直接要求人工审批）；运行时在调用前核对 `max_tool_calls >= 1`。
+输出：`PolicyDecision(allowed, reason, approval_required)`；被拒时直接返回 `RunStatus.BLOCKED` 或 `APPROVAL_REQUIRED`，工具调用次数为 0。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 authorize → agent
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `ToolPolicy and call-limit middleware`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/application/policies.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/application/policies.py)
-- [`src/agent_lab/runtimes/langchain_agent.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/runtimes/langchain_agent.py)
+- [`src/agent_lab/application/policies.py`](../../src/agent_lab/application/policies.py)
+- [`src/agent_lab/runtimes/langchain_agent.py`](../../src/agent_lab/runtimes/langchain_agent.py)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab eval --suite fast
+```
+
+**预期现象**：`fast` 评测集中的越权用例、未授权能力用例和零预算用例全部在 `authorize` 阶段被拦截，`tool_calls == 0` 且评测全部 `PASS`。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `missing-permission`
 - `tool-budget-zero`
 - `capability-not-allowed`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `denied-before-tool-call`
 - `budgets-are-deterministic`
 
-关联 suite：`trusted-research-fast-v1`
+关联评测集：`trusted-research-fast-v1`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+代码层硬拦截会增加一层权限配置维护成本，但把“概率性遵守规则”变成了“100% 确定性执行”，是生产系统必备的安全底线。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

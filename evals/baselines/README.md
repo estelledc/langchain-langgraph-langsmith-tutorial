@@ -1,3 +1,3 @@
-# Baselines
+# Eval Baselines
 
-Baseline 只有在同一数据集、grader、runtime 与 trial 配置下才可比较。首次 V2 发布后再固化模型型 runtime 的统计基线；确定性 fast suite 的门禁直接要求 100% 通过。
+只有在同一数据集、同一套评测器、同一运行时配置下跑出来的基线数据才有可比性。当前确定性 `fast` 评测集要求 100% 通过；后续接入真实模型运行时，再在这里记录多次运行的统计基线。

@@ -1,11 +1,11 @@
 schema_version: agent-lab-curriculum-v1
 tracks:
   core:
-    title: 核心路径
-    description: 从无 Agent 基线到证据闭环与部署合同。
+    title: 核心实验（00–14）
+    description: 从普通 Python 流水线起步，逐层建立输入输出类型校验、工具安全、状态流转、检索引用、长期记忆、观测追踪和自动化回归测试。
   frontier:
-    title: 前沿实验
-    description: 只有测出收益后才进入核心架构的可选能力。
+    title: 前沿扩展（f01–f10）
+    description: 针对长上下文、多 Agent 协作、代码沙箱、外部协议（MCP / A2A）和线上路由的进阶专题——先在基线数据上测出收益，再决定是否引入生产架构。
 labs:
   - id: 00-no-agent-baseline
     order: 0
@@ -13,8 +13,8 @@ labs:
     title: Agent、Workflow 与普通程序
     status: executable
     prerequisites: []
-    summary: 先做确定性基线，再判断任务是否需要模型和工具循环。
-    question: 这个问题是否根本不需要 Agent？
+    summary: 先写一个确定性的 Python 流水线基线，判断当前问题到底需不需要大模型和工具循环。
+    question: 这个问题是不是用普通固定流水线就能解，根本不需要 Agent？
     artifact: TrustedResearchWorkflow
     references:
       - src/agent_lab/runtimes/workflow.py
@@ -24,15 +24,26 @@ labs:
     failure_cases: [evidence-not-found, permission-denied, budget-exhausted]
     acceptance: [offline-without-api-key, unknown-abstains, citations-reference-evidence]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 很多团队一拿到需求就直接套 ReAct 循环调大模型，结果固定步骤的任务每次跑出不同顺序、响应慢几倍，而且查不到资料时模型还会自己编答案。
+    io_flow: |
+      输入：`RunRequest(goal, allowed_capabilities, budget)` + `RunContext(user_id, permissions)`
+      处理：`validate`（记录请求）→ `authorize`（权限与工具预算检查）→ `retrieve`（查离线 fixture）→ `validate_evidence`（过滤提示注入）→ `synthesize`（拼接带引用结论）→ `verify`（校验引用 ID）→ `finalize`
+      输出：`RunResult(status, answer, evidence, citations, artifacts, trajectory, metrics, termination_reason)`
+    run_command: |
+      uv run agent-lab run --goal "LangGraph 的 checkpointer 和 Store 有什么区别？" --runtime workflow
+      uv run pytest tests/integration/test_workflow.py
+    expected_behavior: CLI 会直接输出带 `[fx-langgraph-memory-v1]` 引用的离线结论；如果提问超出知识库范围，状态返回 `unknown` 并明确拒答，不编造事实。
+    tradeoffs: 普通 Workflow 延迟低、行为 100% 可复现、排障成本最低；缺点是步骤写死在代码里，无法应对需要动态拆解子问题或临场选工具的开放式任务。
+
   - id: 01-typed-io
     order: 1
     track: core
-    title: Typed I/O 与结构化结果
+    title: 强类型输入输出与状态不变量
     status: executable
     prerequisites: [00-no-agent-baseline]
-    summary: 用 RunRequest、Budget、Evidence 和 RunResult 把成功与失败说清楚。
-    question: 哪些状态应该由代码拒绝，而不是让模型猜？
-    artifact: framework-neutral domain contracts
+    summary: 用 Pydantic 不可变模型定义 RunRequest、Budget、Evidence 和 RunResult，在代码层直接拦截非法状态。
+    question: 哪些业务不变量应该在构造对象时直接报错，而不是指望模型或调用方自觉遵守？
+    artifact: 领域数据结构（FrozenModel + RunResult 校验器）
     references:
       - src/agent_lab/domain/models.py
       - tests/unit/test_domain.py
@@ -41,15 +52,24 @@ labs:
     failure_cases: [missing-answer, missing-evidence-id, duplicate-evidence-id]
     acceptance: [invalid-contract-fails, completed-requires-answer]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 用裸 `dict` 或纯字符串在模块间传数据，容易出现“状态写了 `completed` 却没答案”“引用了根本不存在的来源编号”“拼错字段名被静默忽略”等线上隐蔽 Bug。
+    io_flow: |
+      输入：原始字典或参数 → 构造 `RunRequest` / `Evidence.from_content()` / `Citation` / `RunResult`
+      处理：`FrozenModel`（`extra="forbid", frozen=True`）禁止多余字段与运行期篡改；`Evidence.from_content()` 自动计算规范化 UTF-8 的 SHA-256 哈希；`RunResult.validate_result_contract()` 强制检查 `completed` 非空答案、证据 ID 唯一、引用 ID 全部存在。
+      输出：通过校验的不可变领域对象，或立刻抛出 `pydantic.ValidationError`。
+    run_command: uv run pytest tests/unit/test_domain.py
+    expected_behavior: 所有非法构造（空答案的 `completed`、重复 `evidence_id`、悬空引用、多余未知字段）都会在单测中被 `ValidationError` 拦截。
+    tradeoffs: 强类型建模前期会多写一些数据结构代码，变更字段时需要同步更新测试；换来的是运行时错误大幅前移，并且所有运行时共用同一份评测输入输出。
+
   - id: 02-tool-contracts
     order: 2
     track: core
-    title: 工具合同与错误语义
+    title: 工具接口定义、安全计算与错误分类
     status: executable
     prerequisites: [01-typed-io]
-    summary: 把工具当正式 API，显式声明参数、权限、副作用、幂等与错误。
-    question: NOT_FOUND、TIMEOUT 和系统异常为什么不能返回同一句自然语言？
-    artifact: fixture search and safe calculator
+    summary: 给每个工具显式声明参数类型、权限、副作用级别、幂等性与结构化错误码，并用 AST 白名单替代 `eval()`。
+    question: 查不到结果（NOT_FOUND）、非法输入（INVALID_INPUT）和系统异常为什么不能都返回一句自然语言？
+    artifact: ToolSpec、FixtureSearchAdapter 与 SafeCalculator
     references:
       - src/agent_lab/capabilities/tools/contracts.py
       - src/agent_lab/capabilities/tools/calculator.py
@@ -59,14 +79,24 @@ labs:
     failure_cases: [malicious-expression, unknown-query, unauthorized-tool]
     acceptance: [no-eval-exec, structured-not-found, contract-dataset-matches-code]
     eval_suites: [tool-input-adversarial-v1]
+    naive_failure: 朴素实现把模型生成的算式直接丢进 Python `eval()`，一遇到 `__import__('os').system(...)` 或 `9**9**9` 就会引发远程代码执行或 CPU 卡死；同时把所有工具失败都拼成一段自然语言返回，导致上层分不清该重试、该拒答还是该报警。
+    io_flow: |
+      输入：`CalculatorInput(expression)`（最长 200 字符）
+      处理：`ast.parse(..., mode="eval")` 解析语法树 → 检查节点总数 ≤ 40 → 仅允许数字常量与白名单算术运算符（`+ - * / // % **`）→ 校验指数 ≤ 12 且中间结果绝对值 ≤ 1e12。
+      输出：`CalculatorResult(status="ok"|"error", value, normalized_expression, error_code, message)`。
+    run_command: |
+      uv run pytest tests/unit/test_calculator.py tests/contracts/test_tool_contracts.py
+    expected_behavior: 正常算式如 `(2 + 3) * 4` 返回 `status="ok", value=20`；函数调用、属性访问、布尔值、除零和超大指数统一返回 `status="error", error_code="INVALID_INPUT"`，不会执行宿主机代码。
+    tradeoffs: 白名单 AST 计算器牺牲了任意 Python 表达式的灵活性（不支持自定义函数或复杂科学计算），但彻底消除了宿主机代码注入与资源耗尽风险。
+
   - id: 03-langchain-agent
     order: 3
     track: core
-    title: LangChain create_agent
+    title: 接入 LangChain create_agent
     status: implemented
     prerequisites: [02-tool-contracts]
-    summary: 在确定性权限外壳中接入标准模型与工具循环，并要求结构化引用。
-    question: 简单工具循环是否已足够，还是确实需要自定义图？
+    summary: 在代码层权限与预算外壳内部接入 LangChain 标准模型-工具循环，并强制要求返回带引用编号的结构化结果。
+    question: 标准工具循环已经能解决的问题，还有必要自己手写复杂状态图吗？
     artifact: LangChainResearchRuntime
     references:
       - src/agent_lab/runtimes/langchain_agent.py
@@ -76,15 +106,24 @@ labs:
     failure_cases: [model-budget-zero, provider-error, invalid-citation]
     acceptance: [model-is-injected, provider-error-is-not-score, tool-output-untrusted]
     eval_suites: [live-provider-candidate]
+    naive_failure: 直接把工具列表和系统提示丢给 `create_agent`，不注入预算限制也不校验结构化输出，模型可能在工具报错后无限重试烧光 Token，或者在最终回答里编造不存在的引用编号。
+    io_flow: |
+      输入：`RunRequest` + 显式注入的 `BaseChatModel` + `RunContext`
+      处理：先由代码检查 `max_model_calls >= 1` 与权限 → 调用 `create_agent` 执行模型-工具循环并收集结构化输出 → 对引用编号执行确定性校验。
+      输出：统一的 `RunResult`（模型服务异常时明确落入 `ErrorLayer.PROVIDER`，不伪装成普通业务失败）。
+    run_command: uv run pytest tests/security/test_security_boundaries.py
+    expected_behavior: 离线安全测试会验证模型预算为 0 时直接拦截、外部检索输出被标记为不可信、不会触发未授权工具调用；如需跑真实模型，需先执行 `uv sync --extra provider-openai` 并显式传入模型实例。
+    tradeoffs: "`create_agent` 集成快、样板代码少，适合简单的“思考 → 调工具 → 回答”循环；但一旦需要精细的分支路由、人工审批挂起或状态断点恢复，就该切到 LangGraph。"
+
   - id: 04-middleware-budget
     order: 4
     track: core
-    title: Middleware、Policy 与预算
+    title: 权限策略、中间件与预算上限
     status: executable
     prerequisites: [03-langchain-agent]
-    summary: 用代码层 middleware 和 policy 限制模型、工具、步骤与权限。
-    question: 哪些约束放在 Prompt 里仍然不够？
-    artifact: ToolPolicy and call-limit middleware
+    summary: 用纯代码层的 ToolPolicy 和调用预算守住权限、副作用审批与次数上限，绝不依赖 Prompt 自律。
+    question: 为什么“请在 Prompt 里写明不要越权”在工程上根本靠不住？
+    artifact: ToolPolicy 与预算检查逻辑
     references:
       - src/agent_lab/application/policies.py
       - src/agent_lab/runtimes/langchain_agent.py
@@ -93,15 +132,24 @@ labs:
     failure_cases: [missing-permission, tool-budget-zero, capability-not-allowed]
     acceptance: [denied-before-tool-call, budgets-are-deterministic]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 只在 System Prompt 里写“你最多调 3 次工具、没有权限别查库”，一旦遇到复杂上下文或提示注入，模型依然会越权调用或陷入死循环。
+    io_flow: |
+      输入：`RunRequest(allowed_capabilities, budget)` + `ToolSpec(capability, required_permissions, side_effect)` + `RunContext.permissions`
+      处理：`ToolPolicy.authorize()` 依次核对能力白名单、用户权限集合与副作用级别（写操作直接要求人工审批）；运行时在调用前核对 `max_tool_calls >= 1`。
+      输出：`PolicyDecision(allowed, reason, approval_required)`；被拒时直接返回 `RunStatus.BLOCKED` 或 `APPROVAL_REQUIRED`，工具调用次数为 0。
+    run_command: uv run agent-lab eval --suite fast
+    expected_behavior: "`fast` 评测集中的越权用例、未授权能力用例和零预算用例全部在 `authorize` 阶段被拦截，`tool_calls == 0` 且评测全部 `PASS`。"
+    tradeoffs: 代码层硬拦截会增加一层权限配置维护成本，但把“概率性遵守规则”变成了“100% 确定性执行”，是生产系统必备的安全底线。
+
   - id: 05-context-engineering
     order: 5
     track: core
-    title: Context Engineering
+    title: 上下文隔离与敏感信息边界
     status: executable
     prerequisites: [04-middleware-budget]
-    summary: 区分模型上下文、工具上下文、runtime context、state 和 store。
-    question: 什么应该进入模型，什么只应该留在工具或运行时？
-    artifact: RunContext and evidence boundary
+    summary: 严格区分单次调用的 RunContext、会话状态（State）与跨会话存储（Store），防止密钥和不可信文本污染上下文。
+    question: 哪些数据应该送进模型上下文，哪些只能留在代码运行时里？
+    artifact: RunContext 与安全证据过滤
     references:
       - src/agent_lab/application/context.py
       - docs/adrs/0004-memory-model.md
@@ -110,14 +158,23 @@ labs:
     failure_cases: [secret-in-state, untrusted-tool-instruction, context-bloat]
     acceptance: [secrets-not-serialized, permissions-from-context]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 把 API Key、用户权限列表或数据库连接直接塞进 Graph State 字典里，Checkpointer 一序列化就会把敏感凭证写进数据库或日志；或者把包含提示注入的搜索结果原封不动塞进 Prompt。
+    io_flow: |
+      输入：不可序列化的 `RunContext(user_id, permissions, tenant_id, secrets)` + 可序列化的 `ResearchGraphState`
+      处理：LangGraph 通过 `context_schema=RunContext` 注入运行时上下文，节点内用 `runtime.context.permissions` 鉴权而不写入 State；`safe_evidence()` 在证据进入回答生成前拦截含注入指令的条目。
+      输出：干净且可安全持久化的状态快照，以及去除明显注入片段的 `Evidence` 列表。
+    run_command: uv run pytest tests/security/test_security_boundaries.py tests/graph/test_graph_runtime.py
+    expected_behavior: 权限校验从 `RunContext` 读取而非请求体伪造；包含提示注入标记的检索条目会被隔离，不进入最终答案。
+    tradeoffs: 拆分 `RunContext` 和 `State` 需要显式传递依赖对象，写起来不如一个大字典随手放方便；但它彻底避免了密钥落盘和上下文膨胀导致的推理退化。
+
   - id: 06-langgraph-runtime
     order: 6
     track: core
-    title: LangGraph Runtime
+    title: 用 LangGraph 实现显式状态图
     status: executable
     prerequisites: [05-context-engineering]
-    summary: 把同一任务实现为显式状态图，比较额外复杂度带来的能力。
-    question: 哪些状态、分支和恢复需求值得引入自定义图？
+    summary: 把同一个 Trusted Research 任务改写为 LangGraph StateGraph，并和普通 Workflow 在同一套测试集上对比。
+    question: 引入自定义状态图多写了哪些代码，具体换来了哪些能力？
     artifact: LangGraphResearchRuntime
     references:
       - src/agent_lab/runtimes/graph.py
@@ -127,15 +184,26 @@ labs:
     failure_cases: [wrong-route, missing-terminal, citation-contract-failed]
     acceptance: [same-domain-contract, expected-node-sequence]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 把所有分支和重试逻辑堆在一个几百行的 `while` 循环里，既画不出执行路径，也很难在中间某一步停下来查看状态或从断点续跑。
+    io_flow: |
+      输入：`RunRequest` → 初始化 `ResearchGraphState`（含 `visited: Annotated[list[str], operator.add]` 累加器）
+      处理：`START → authorize` →（条件边：失败直达 `finalize`，通过进入 `retrieve`）→（条件边：无证据直达 `finalize`，有证据进入 `validate_evidence`）→（条件边：全被隔离直达 `finalize`，否则进入 `synthesize → verify → finalize → END`）
+      输出：由 `_to_result()` 转换为与 Workflow 结构完全一致的 `RunResult`。
+    run_command: |
+      uv run agent-lab run --goal "LangGraph 的 checkpointer 和 Store 有什么区别？" --runtime langgraph
+      uv run pytest tests/graph/test_graph_runtime.py
+    expected_behavior: "`langgraph` 运行时产出与 `workflow` 一致的引用结论和状态码，且 `trajectory` 中清晰记录每个经过的图节点名称。"
+    tradeoffs: 相比普通 Python 函数，StateGraph 需要维护可序列化的 `TypedDict` 状态和条件边路由函数，样板代码更多；换来的是可视化拓扑、内置 `recursion_limit` 保护，以及直接接入 Checkpointer 和人工审批的能力。
+
   - id: 07-persistence-hitl
     order: 7
     track: core
-    title: Persistence、Interrupt 与 Resume
+    title: 状态持久化、人工审批中断与恢复
     status: executable
     prerequisites: [06-langgraph-runtime]
-    summary: 注入 checkpointer，按 thread 保存状态，并通过 interrupt 暂停审批。
-    question: 相同 thread_id 在什么条件下才真的能续接？
-    artifact: approval graph and injected checkpointer
+    summary: 通过注入 Checkpointer 按线程保存状态快照，并用 `interrupt()` 在高风险副作用执行前暂停等待人工审批。
+    question: 传了同一个 `thread_id`，在什么条件下才真的能从上次中断的地方继续执行？
+    artifact: build_approval_graph 与可注入 Checkpointer
     references:
       - src/agent_lab/runtimes/approval.py
       - tests/graph/test_graph_runtime.py
@@ -144,32 +212,51 @@ labs:
     failure_cases: [new-checkpointer-loses-state, wrong-thread-resume, non-idempotent-side-effect]
     acceptance: [same-thread-resumes, approval-precedes-side-effect]
     eval_suites: [graph-contract-tests]
+    naive_failure: 每次调用都新建一个内存 `InMemorySaver()`，以为只要 `thread_id` 一样就能恢复状态，结果历史全部丢失；或者在 `interrupt()` 恢复时重复执行了不具备幂等性的外部写操作（比如连发两封邮件）。
+    io_flow: |
+      输入：`ApprovalState(action, payload)` + 复用同一个 `checkpointer` + `configurable.thread_id`
+      处理：进入 `request_approval` 节点触发 `interrupt({"kind": "approval_required", ...})` 挂起并落盘快照 → 外部收到审批意见后通过 `Command(resume=True/False)` 恢复 → 进入 `apply_decision` 输出是否放行副作用。
+      输出：`outcome` 明确记录已批准或已拒绝；拒绝时不执行任何外部写操作。
+    run_command: uv run pytest tests/graph/test_graph_runtime.py
+    expected_behavior: 首次 `invoke` 在 `request_approval` 处中断并返回 `__interrupt__` 载荷；复用同一 `checkpointer` 和 `thread_id` 传入 `Command(resume=True)` 后，图从断点继续并完成执行。
+    tradeoffs: Checkpointer 要求 State 里所有字段都可序列化，且生产环境必须换成 SQLite/Postgres 等外部持久化存储（内存版重启即丢）；同时恢复节点会被重新执行，因此中断点前的逻辑必须无副作用或幂等。
+
   - id: 08-evidence-first-rag
     order: 8
     track: core
-    title: Evidence-first Retrieval
+    title: 证据优先检索与引用校验
     status: executable
     prerequisites: [07-persistence-hitl]
-    summary: 搜索结果先成为结构化 Evidence，再由 writer 生成带 ID 的结论。
-    question: 如何证明答案真由检索证据支持，而不是模型顺手编的？
-    artifact: versioned fixture search
+    summary: 检索结果必须先封装为带来源类型与内容哈希的 `Evidence`，再生成每句绑定 `evidence_id` 的回答；查不到就直接拒答。
+    question: 如何用代码证明回答里的结论确实来自检索证据，而不是模型顺手编造的？
+    artifact: FixtureSearchAdapter 与引用核对
     references:
       - src/agent_lab/capabilities/retrieval/fixture.py
       - src/agent_lab/data/trusted_research.json
+      - tests/unit/test_retrieval.py
     capabilities: [typed-evidence, citation-contract, abstention]
     expected_trace: [retrieve, validate_evidence, synthesize, verify]
     failure_cases: [not-found, stale-evidence, unsupported-citation]
     acceptance: [fixture-not-web, no-evidence-no-fact]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 朴素 RAG 把检索到的几段纯文本直接拼进 Prompt 让模型自由发挥，结果检索根本没命中时模型依然靠预训练记忆“自信胡扯”，或者胡乱标一个 `[1]` 却对不上任何原文。
+    io_flow: |
+      输入：`SearchQuery(query, limit)`
+      处理：`FixtureSearchAdapter.search()` 对关键词与中英文分词打分排序 → 命中则转为带 `source_type="fixture"`、`content_hash` 和 `untrusted=True` 的 `Evidence`；未命中返回 `SearchStatus.NOT_FOUND` → 后续经 `safe_evidence()` 去注入并由 `validate_citations()` 校验每条引用都在已接受证据集合中。
+      输出：有证据时返回 `completed` + `citations`；无证据时返回 `unknown` 并说明知识库未覆盖。
+    run_command: uv run pytest tests/unit/test_retrieval.py
+    expected_behavior: 命中问题返回排序后的 `Evidence` 列表与 `sha256:` 内容哈希；未命中问题返回 `SearchStatus.NOT_FOUND`，不会强行拼凑低相关度片段。
+    tradeoffs: 严格要求“无证据就拒答”会降低回答覆盖率（知识库没收录就答不了），但在严肃研究、客服和合规问答中，诚实说“不知道”远比编造事实安全。
+
   - id: 09-memory-engineering
     order: 9
     track: core
-    title: Memory Engineering
+    title: 长期记忆分层与审批写入
     status: executable
     prerequisites: [08-evidence-first-rag]
-    summary: 把 thread state 与 semantic、episodic、procedural memory 分开。
-    question: 哪些聊天内容有资格升级为长期记忆？
-    artifact: approval-aware memory store
+    summary: 把单次会话状态与跨会话的语义、情景、程序性记忆分开，并为长期记忆写入加上命名空间隔离、版本号和审批校验。
+    question: 哪些对话内容有资格沉淀成长期记忆，怎么防止一次错误对话永久污染后续会话？
+    artifact: InMemoryStore（带审批与版本控制的记忆存储）
     references:
       - src/agent_lab/capabilities/memory/store.py
       - tests/unit/test_memory.py
@@ -178,15 +265,24 @@ labs:
     failure_cases: [unapproved-write, namespace-leak, stale-version]
     acceptance: [approval-required, namespace-isolated, updates-versioned]
     eval_suites: [memory-contract-tests]
+    naive_failure: 把每一轮聊天总结无条件写进全局向量库，结果用户随口开的玩笑、一次工具报错甚至外部网页里的提示注入都被当成“永久事实”，跨用户串味且无法回滚。
+    io_flow: |
+      输入：`MemoryWrite(namespace, key, kind, value, evidence_ids, approved_by)`
+      处理：`InMemoryStore.put()` 在开启审批时检查 `approved_by` 是否为空 → 为空返回 `APPROVAL_REQUIRED`；通过则按 `(namespace, key)` 写入并自动递增 `version`；`search()` 严格限制在指定 `namespace` 内检索。
+      输出：`MemoryWriteResult(status, message, record)`（含自增版本号与来源证据 ID）。
+    run_command: uv run pytest tests/unit/test_memory.py
+    expected_behavior: 缺少 `approved_by` 的写入会被拒绝；同一 `(namespace, key)` 再次更新时版本号从 1 升到 2；不同 `namespace` 之间搜索完全隔离。
+    tradeoffs: 引入审批和命名空间隔离会让写入流程变重，但能避免“脏记忆滚雪球”——记住错误事实比忘记事实的修复成本高得多。
+
   - id: 10-observability
     order: 10
     track: core
-    title: Observability 与 Trace
+    title: 结构化追踪（Trace）与指标记录
     status: executable
     prerequisites: [09-memory-engineering]
-    summary: 记录节点、工具、状态和终止原因，不暴露隐藏推理。
-    question: 看到一条失败 Trace 后，如何定位是工具、路由还是证据问题？
-    artifact: TraceRecorder and RunMetrics
+    summary: 记录有序的节点事件、工具调用详情、耗时和终止原因，用来快速定位故障，同时避免记录或暴露模型隐藏推理。
+    question: 拿到一条失败的运行记录后，怎么在 30 秒内定位是权限拦截、工具查不到还是引用校验失败？
+    artifact: TraceRecorder 与 RunMetrics
     references:
       - src/agent_lab/observability/tracing.py
       - src/agent_lab/domain/models.py
@@ -195,15 +291,24 @@ labs:
     failure_cases: [missing-trace-id, hidden-reasoning-leak, ambiguous-termination]
     acceptance: [actions-not-thoughts, ordered-events]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 只打几行散乱的 `print()` 日志，或者把模型长篇大论的思维链全塞进日志表里，真出故障时既查不到唯一的 `trace_id`，也看不出具体在哪个节点因为什么原因停下的。
+    io_flow: |
+      输入：各阶段调用 `TraceRecorder.record(event, node, **attributes)`
+      处理：自动分配递增的 `sequence` 序号与 UTC 时间戳，记录节点、动作和结构化属性（不记录敏感凭证和隐藏思维链）→ 运行结束汇总为 `RunResult.trajectory`、`trace_id`、`termination_reason` 和 `RunMetrics`。
+      输出：可直接打印为 JSON、也可直接供轨迹评测器断言的有序事件序列。
+    run_command: uv run agent-lab run --goal "LangSmith 的评测闭环是什么？" --json
+    expected_behavior: 终端输出完整的 `RunResult` JSON，包含 `trace_id`、按 `sequence` 递增的 `trajectory` 事件、工具调用起止时间、`metrics.elapsed_ms` 和明确的 `termination_reason`。
+    tradeoffs: 记录细粒度 Trace 会带来少量序列化与存储开销，但没有结构化轨迹就没有办法做自动化轨迹评测和线上排障。
+
   - id: 11-agent-evals
     order: 11
     track: core
-    title: Final、Step 与 Trajectory Eval
+    title: 状态、单步、轨迹与归因的确定性评测
     status: executable
     prerequisites: [10-observability]
-    summary: 先用确定性 grader 检查状态、证据、工具和轨迹，再考虑语义 Judge。
-    question: 哪些失败可以被代码百分之百判定？
-    artifact: deterministic graders
+    summary: 先用纯代码评测器检查状态、引用归因、节点轨迹、工具调用和策略合规，并用四态语义把异常与失败彻底分开。
+    question: 哪些 Agent 失败完全可以用代码 100% 判定，根本不需要花钱请 LLM 当裁判？
+    artifact: 五类确定性 Grader 与四态汇总
     references:
       - src/agent_lab/evaluation/graders.py
       - tests/integration/test_evaluation.py
@@ -212,15 +317,24 @@ labs:
     failure_cases: [grader-error, missing-expected-trace, false-average]
     acceptance: [four-state-semantics, unknown-error-unscored]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 所有测试都交给 LLM-as-a-Judge 打 1–5 分，不仅每次跑分飘忽不定、成本高，而且一旦评测脚本自己报错还被兜底算成 `0.5` 分，彻底掩盖评测系统故障。
+    io_flow: |
+      输入：`RunResult` + `EvalCase`
+      处理：依次运行 `grade_status`（最终状态）、`grade_attribution`（必含/禁用证据与引用完整性）、`grade_trajectory`（预期节点子序列与禁止节点）、`grade_tool_contract`（工具次数/名称/能力/参数）、`grade_policy`（禁用正则、防注入泄漏、预算不超标）。
+      输出：每项返回 `PASS(1)` / `FAIL(0)` / `UNKNOWN(无分)` / `ERROR(无分)`，汇总时单独计算 `pass_rate`、`unknown_rate` 和 `evaluator_error_rate`。
+    run_command: uv run pytest tests/integration/test_evaluation.py
+    expected_behavior: 单测验证正常用例全绿、缺少预期配置时返回 `UNKNOWN` 且不计入得分、评测器抛异常时捕获为 `ERROR` 且不折算为 `0.5`。
+    tradeoffs: 确定性规则无法评估“文笔好不好”这类主观语言质量，但运行速度是毫秒级、零 API 成本且 100% 可复现，应该始终排在 LLM Judge 之前。
+
   - id: 12-regression-engineering
     order: 12
     track: core
-    title: Regression Engineering
+    title: 回归测试集与版本化验证报告
     status: executable
     prerequisites: [11-agent-evals]
-    summary: 把 unknown、注入、越权和预算失败固化为版本化数据集。
-    question: 一次修复如何变成以后永远会被检查的资产？
-    artifact: capability and regression datasets
+    summary: 把查不到拒答、提示注入、越权调用和零预算等失败场景固化成 JSONL 数据集，让每次代码改动都自动回归。
+    question: 怎么确保今天修好的一个 Agent Bug，下周改 Prompt 或升框架时不会悄悄复发？
+    artifact: 分层 JSONL 数据集与 SuiteRunner
     references:
       - datasets/capability/trusted-research-v1.jsonl
       - datasets/regression/trusted-research-v1.jsonl
@@ -230,33 +344,56 @@ labs:
     failure_cases: [duplicate-case-id, dataset-drift, evaluator-error]
     acceptance: [workflow-and-graph-pass, error-rate-zero]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 修完 Bug 后只在命令行手工试了两次“看着没问题”就合代码，下个月升级依赖或调整过滤规则时，旧问题在线上静默回归却没人知道。
+    io_flow: |
+      输入：`evals/suites/fast.yaml`（指定数据集文件、待测运行时列表 `["workflow", "langgraph"]` 与通过阈值）
+      处理：`SuiteRunner` 加载 9 条用例，分别在两套运行时上执行（共 18 次），运行全部 5 个确定性评测器，并核对 `pass_rate == 1.0`、`unknown_rate == 0.0`、`evaluator_error_rate == 0.0`。
+      输出：JSON 汇总报告（`evals/reports/fast.json`）及可归档的 `verification-passport.json`（含 Commit、锁文件哈希和数据集哈希）。
+    run_command: |
+      uv run agent-lab eval --suite fast
+      uv run agent-lab passport --suite fast --output verification-passport.json
+    expected_behavior: '终端输出 JSON 摘要显示 `"case_runs": 18, "pass_rate": 1.0, "unknown_rate": 0.0, "evaluator_error_rate": 0.0, "gate": "PASS"`。'
+    tradeoffs: 维护分层数据集需要团队养成“先写失败用例再修 Bug”的纪律；短期多花十分钟写 JSONL，长期省下反复救火的时间。
+
   - id: 13-deployment
     order: 13
     track: core
-    title: Agent Server 与发布合同
+    title: LangGraph Server 配置与 CI 验证流水线
     status: configured
     prerequisites: [12-regression-engineering]
-    summary: 用 langgraph.json 注册图，并把部署前门禁与线上状态分开。
-    question: 构建成功、部署请求和线上可用分别需要什么证据？
-    artifact: Agent Server blueprint and GitHub Pages workflow
+    summary: 通过 `langgraph.json` 导出编译好的状态图，并把本地/CI 校验与真正的线上部署状态清楚分开。
+    question: 本地构建通过、CI 全绿和线上服务真正可用，这三件事之间还差什么？
+    artifact: langgraph.json、deployment.py 与 GitHub Actions 工作流
     references:
       - langgraph.json
       - src/agent_lab/deployment.py
       - .github/workflows/pages.yml
-    capabilities: [agent-server-blueprint, pages-deployment, release-gate]
+    capabilities: [agent-server-blueprint, ci-verification]
     expected_trace: [build, test, deploy, verify]
     failure_cases: [build-only-claimed-live, missing-persistence, unverified-url]
     acceptance: [compiled-graph-exported, deployment-receipt-required]
     eval_suites: [trusted-research-fast-v1]
+    naive_failure: 把“本地能跑通”或者“CI 单元测试绿了”直接等同于“生产服务已就绪”，结果上线后才发现缺少鉴权、数据库持久化没配，或者环境变量漏了。
+    io_flow: |
+      输入：`langgraph.json` 指向 `src/agent_lab/deployment.py:graph`
+      处理：导出已编译的 `LangGraphResearchRuntime.graph` 供 `langgraph dev` 加载；GitHub Actions 在 Python 3.11 / 3.13 矩阵上执行 `uv sync --frozen`、`agent-lab verify` 并上传 `verification-passport.json`。
+      输出：本地可调试的 Graph 服务入口，以及 CI 产出的可追溯校验产物。
+    run_command: |
+      uv run agent-lab verify
+      # 如需本地拉起 LangGraph 调试服务（需先安装可选依赖）：
+      # uv sync --extra server && uv run langgraph dev --no-browser
+    expected_behavior: "`agent-lab verify` 依次通过格式、Lint、类型检查、Pytest 覆盖率、课程与文档链接检查和 18 次离线评测；安装 `server` 扩展后可在本地启动调试端口。"
+    tradeoffs: 本地 `inmem` 调试服务启动快、零外部依赖，但进程重启就会丢状态且无鉴权；生产部署必须额外引入外部数据库、队列、限流和线上健康检查。
+
   - id: 14-production-loop
     order: 14
     track: core
-    title: Production Trace → Dataset → Regression
+    title: 线上 Trace 回流到离线回归集
     status: scaffold
     prerequisites: [13-deployment]
-    summary: 只把经筛选和脱敏的真实失败 Trace 提升为离线回归样例。
-    question: 生产流量里的异常如何安全、可追溯地回流？
-    artifact: production promotion contract
+    summary: 设计一套安全的回流流程：把线上真实失败经过筛选、脱敏和人工复核后，沉淀为离线回归用例。
+    question: 真实线上流量里的报错 Trace，怎么安全、可追溯地变成下一版代码的回归测试？
+    artifact: 线上回流流程设计（当前为设计草案）
     references:
       - docs/verification.md
       - docs/adrs/0003-evaluation-semantics.md
@@ -265,60 +402,96 @@ labs:
     failure_cases: [raw-trace-committed, fixture-promoted-as-production, missing-owner-review]
     acceptance: [promotion-is-reviewed, source-tier-preserved]
     eval_suites: [production-candidate]
+    naive_failure: 直接把生产日志里的原始用户输入和上下文复制到 Git 仓库当测试用例，导致用户隐私、API Token 或客户机密泄露进代码库；或者把合成数据混进生产数据集导致指标失真。
+    io_flow: |
+      输入：线上报警或抽检发现的失败 Trace
+      处理：归类根因（工具 / 路由 / 证据 / 模型）→ 剥离 PII 与凭证（脱敏）→ 抽取最小复现输入与预期状态 → 经负责人复核后写入 `datasets/regression/` → 下次 CI 自动回归。
+      输出：可离线复现、不含敏感信息的新增回归用例。
+    run_command: uv run agent-lab passport --suite fast --output verification-passport.json
+    expected_behavior: 当前仓库为离线实验环境，不含真实生产流量；运行 `passport` 可查看报告中如何显式标注 `unknowns`（未执行的线上验证项），避免把离线结果冒充线上结果。
+    tradeoffs: 强制脱敏和人工复核会放慢用例入库速度，但这是把真实故障转化为长期资产、同时不触发数据合规事故的必要代价。
+
   - id: f01-filesystem-context
     order: 101
     track: frontier
-    title: Filesystem Context
+    title: 用文件系统卸载长上下文
     status: scaffold
     prerequisites: [05-context-engineering]
-    summary: 研究何时用文件系统卸载上下文，并测试权限和信息召回。
-    question: 文件系统比长 Prompt 多带来了什么可测收益？
-    artifact: experiment contract
+    summary: 评估何时把中间笔记和大段检索原文落盘到受限工作区，而不是全部塞进模型窗口。
+    question: 把中间结果写到文件再按需读取，比直接塞进长 Prompt 到底省了多少成本、召回率有没有下降？
+    artifact: 文件系统上下文实验设计（当前为设计草案）
     references: [docs/adrs/0001-framework-boundaries.md]
     capabilities: [filesystem-context]
     expected_trace: [write-note, read-note, synthesize]
     failure_cases: [path-escape, stale-note, secret-write]
     acceptance: [sandbox-only, recall-measured]
     eval_suites: [frontier-filesystem-candidate]
+    naive_failure: 所有工具输出都直接拼进对话历史，几轮之后上下文飙到几万 Token，既贵又慢，还会因为“中间信息被淹没”导致模型漏掉关键约束；但如果不加限制开放文件读写，又会出现路径穿越（`../../etc/passwd`）或把密钥写到磁盘。
+    io_flow: |
+      输入：超长检索结果或大体积工具输出 + 限定根目录的沙箱工作区
+      处理：将原文写入隔离目录并返回文件路径与摘要 → 模型按需读取特定行范围 → 最终综合时核对文件引用。
+      输出：更短的对话上下文，以及可审计的落盘中间笔记。
+    run_command: uv run pytest tests/security/test_security_boundaries.py
+    expected_behavior: 当前为前沿设计实验（尚未接入默认运行时）；可先运行现有安全边界测试，对照理解权限与不可信内容隔离基线。
+    tradeoffs: 文件卸载能显著降低长任务的 Token 成本，但增加了额外的文件读写轮次、延迟以及目录沙箱安全维护成本；短任务直接放内存上下文更简单。
+
   - id: f02-context-compaction
     order: 102
     track: frontier
-    title: Context Compaction
+    title: 上下文压缩策略对比
     status: scaffold
     prerequisites: [f01-filesystem-context]
-    summary: 比较 trim、summary 和 notes 的信息损失、成本与延迟。
-    question: 压缩省下的 token 是否抵得过事实丢失？
-    artifact: compaction comparison
+    summary: 对比滑动窗口裁剪（trim）、摘要压缩（summary）和结构化笔记（notes）的信息损失、延迟与成本。
+    question: 压缩上下文省下的 Token，是否抵得过关键约束或数字被摘要丢掉的风险？
+    artifact: 压缩策略对照实验设计（当前为设计草案）
     references: [docs/adrs/0004-memory-model.md]
     capabilities: [context-compaction]
     expected_trace: [measure, compact, replay, compare]
     failure_cases: [lost-constraint, stale-summary, hidden-cost]
     acceptance: [paired-eval, loss-reported]
     eval_suites: [frontier-compaction-candidate]
+    naive_failure: 一遇到长对话就无脑调用大模型做“前情提要”，结果把早期用户定下的硬约束（比如“预算不超过 500”或“不要查外部库”）总结没了，还多付了一次摘要模型的调用延迟。
+    io_flow: |
+      输入：超长历史消息流 + 原始任务约束
+      处理：在相同测试用例上分别应用 trim / summary / 结构化状态抽取，对比压缩前后的约束保留率、最终任务通过率与总 Token 消耗。
+      输出：成对评测对比表（准确率变化 vs 成本/延迟变化）。
+    run_command: uv run agent-lab eval --suite fast
+    expected_behavior: 当前为前沿设计实验；先以 `fast` 评测集作为未压缩基线，后续引入压缩策略时必须保证关键约束用例不回退。
+    tradeoffs: 压缩能在超长会话里避免触顶和降本，但任何有损压缩都会引入信息丢失风险，硬约束应保存在结构化 State 字段而非依赖文本摘要。
+
   - id: f03-agent-skills
     order: 103
     track: frontier
-    title: Agent Skills
+    title: 按需加载的 Agent Skills 与供应链安全
     status: scaffold
     prerequisites: [f02-context-compaction]
-    summary: 将程序性知识按需加载，同时审计来源、版本和不可信指令。
-    question: Skill 是知识模块，还是新的供应链攻击面？
-    artifact: skill trust contract
+    summary: 把领域操作指南封装为按需加载的 Skill，同时严格审计来源、版本号和权限边界。
+    question: 引入外部 Skill 到底是在复用知识，还是在给系统开一个提示注入后门？
+    artifact: Skill 安全加载设计（当前为设计草案）
     references: [docs/adrs/0005-tool-security.md]
     capabilities: [progressive-disclosure, skill-versioning]
     expected_trace: [discover, validate, load, execute]
     failure_cases: [untrusted-skill, version-drift, overbroad-permission]
     acceptance: [source-recorded, permissions-bounded]
     eval_suites: [frontier-skills-candidate]
+    naive_failure: 直接从网上拉取第三方 Skill 文档拼进 System Prompt，既不锁定版本也不限制工具权限，恶意 Skill 一句话就能诱导 Agent 泄露环境变量或越权删数据。
+    io_flow: |
+      输入：任务意图 → 匹配本地受控 Skill 目录的元数据（名称、版本、来源）
+      处理：校验来源可信度与允许的工具白名单 → 仅加载当前任务需要的 Skill 正文 → 执行时仍受代码层 `ToolPolicy` 约束。
+      输出：带 Skill 版本记录的运行结果。
+    run_command: uv run pytest tests/security/test_security_boundaries.py
+    expected_behavior: 当前为前沿设计实验（参见 `skills/README.md`）；运行现有安全测试可确认代码层权限策略始终高于文本指令。
+    tradeoffs: 按需加载能大幅减少 System Prompt 体积、方便团队复用流程经验，但每个外部 Skill 都是新的供应链风险面，必须纳入代码评审和版本管理。
+
   - id: f04-deep-agents
     order: 104
     track: frontier
-    title: Deep Agents Harness
+    title: Deep Agents 可选适配器
     status: implemented
     prerequisites: [f03-agent-skills]
-    summary: 用可选适配器比较规划、文件系统和 subagents 是否改善长任务。
-    question: Harness 的额外复杂度在哪些 case 上真的换来收益？
-    artifact: lazy Deep Agents adapter
+    summary: 通过延迟加载的可选适配器接入 Deep Agents，在同一批任务上验证“规划 + 文件系统 + 子 Agent”是否真的带来收益。
+    question: 更重的 Harness 架构具体在哪些长任务上跑赢了普通 LangGraph，代价是什么？
+    artifact: 延迟加载的 Deep Agents 适配器
     references:
       - src/agent_lab/adapters/deepagents.py
       - docs/adrs/0006-provider-strategy.md
@@ -327,93 +500,158 @@ labs:
     failure_cases: [dependency-drift, context-bloat, needless-delegation]
     acceptance: [optional-dependency, same-domain-outcome]
     eval_suites: [frontier-deepagents-candidate]
+    naive_failure: 把实验性框架直接写进核心依赖，一旦上游包更新或接口变动就拖垮整个主干 CI；或者在 2 步就能答完的简单查询上也启动规划器和子 Agent，平白多花 5 倍时间和 Token。
+    io_flow: |
+      输入：`RunRequest` + 显式注入的模型与工具
+      处理：`src/agent_lab/adapters/deepagents.py` 在调用时延迟 `import deepagents`；未安装 `experimental` 扩展时直接抛出带安装提示的明确错误；安装后映射到同一 `RunResult`。
+      输出：与核心运行时结构一致的 `RunResult`，便于直接进同一套评测脚本横向对比。
+    run_command: |
+      uv run pytest tests/unit/test_domain.py
+      # 如需安装并体验 Deep Agents 扩展：
+      # uv sync --extra experimental
+    expected_behavior: 默认离线环境下不依赖 `deepagents` 即可通过全部测试；安装 `experimental` 扩展后才启用该适配器。
+    tradeoffs: Deep Agents 适合多步骤、需要拆解子任务和落盘中间产物的复杂长任务，但在短平快查询上会显著增加调用次数、延迟和调试难度。
+
   - id: f05-subagents
     order: 105
     track: frontier
-    title: Subagents
+    title: 子 Agent（Subagents）与上下文隔离
     status: scaffold
     prerequisites: [f04-deep-agents]
-    summary: 只为上下文隔离或可测并行收益引入子 Agent。
-    question: 并行收益是否超过协调成本和错误面？
-    artifact: architecture comparison
+    summary: 只在需要独立上下文窗口或可测并行加速时引入子 Agent，并拿单 Agent 基线做对照。
+    question: 拆成多个子 Agent 带来的并行收益，是否超过了协调成本和新增的错误面？
+    artifact: 单/多 Agent 对比实验设计（当前为设计草案）
     references: [docs/adrs/0001-framework-boundaries.md]
     capabilities: [subagent-isolation, parallel-work]
     expected_trace: [delegate, isolate, join]
     failure_cases: [duplicate-work, context-leak, conflicting-output]
     acceptance: [single-agent-baseline, benefit-measured]
     eval_suites: [frontier-subagents-candidate]
+    naive_failure: 把一个本来单 Agent 三步能做完的任务硬拆成“研究员 + 审核员 + 排版员”，结果子 Agent 之间反复传话、互相覆盖修改、重复调同一个搜索工具，成本翻三倍质量反而下降。
+    io_flow: |
+      输入：可自然切分为独立子任务的请求
+      处理：主 Agent 派发互不重叠的子任务与最小必要上下文 → 各子 Agent 在隔离上下文中独立执行并返回结构化摘要 → 主 Agent 汇总并校验冲突。
+      输出：合并后的 `RunResult`（需与单 Agent 基线对比耗时、Token 与准确率）。
+    run_command: uv run agent-lab eval --suite fast
+    expected_behavior: 当前为前沿设计实验；先跑通单 Agent / 单图基线评测，只有当单上下文明显塞不下或串行太慢时再引入子 Agent。
+    tradeoffs: 子 Agent 的真正价值是“隔离脏上下文”和“并行跑独立切片”；代价是父子通信损耗、更难复现的并发轨迹以及冲突合并逻辑。
+
   - id: f06-sandboxed-code
     order: 106
     track: frontier
-    title: Sandboxed Code Execution
+    title: 沙箱化代码执行
     status: scaffold
     prerequisites: [f05-subagents]
-    summary: 代码执行只进入隔离环境，并测试文件、网络、时间和资源边界。
-    question: 执行能力需要哪些宿主机之外的安全合同？
-    artifact: sandbox threat model
+    summary: 当算术 AST 确实不够用、必须执行模型生成的代码时，如何把代码关进隔离沙箱并限制文件、网络、CPU 与内存。
+    question: 允许 Agent 写并跑代码时，宿主机之外必须补齐哪些安全隔离？
+    artifact: 沙箱威胁模型与边界设计（当前为设计草案）
     references: [docs/adrs/0005-tool-security.md]
     capabilities: [sandbox, resource-limit]
     expected_trace: [approve, isolate, execute, collect]
     failure_cases: [host-shell, network-escape, resource-exhaustion]
     acceptance: [no-host-execution, bounded-resources]
     eval_suites: [frontier-sandbox-candidate]
+    naive_failure: 直接用 `subprocess.run(code, shell=True)` 在宿主机跑模型生成的代码，既可能读走本地 SSH 密钥、内网凭证，也可能写出死循环或 Fork 炸弹把整台机器打挂。
+    io_flow: |
+      输入：待执行代码片段 + 资源配额（CPU/内存/超时/只读挂载/断网）
+      处理：审批检查 → 在容器或微虚拟机（如 Docker / gVisor / Firecracker）内执行 → 截断采集 stdout/stderr 与产物文件 → 销毁临时环境。
+      输出：带退出码、耗时和资源消耗的结构化执行结果。
+    run_command: uv run pytest tests/unit/test_calculator.py
+    expected_behavior: 当前仓库默认只提供零风险的 `SafeCalculator`（白名单 AST），严禁宿主机执行任意代码；运行计算器单测可直观看到为何要拒绝非白名单语法。
+    tradeoffs: 独立沙箱能解锁数据分析和代码验证能力，但会引入容器启动延迟、镜像运维成本和更复杂的安全逃逸防护需求。
+
   - id: f07-mcp
     order: 107
     track: frontier
-    title: MCP Adapter
+    title: MCP 外部工具边界适配
     status: scaffold
     prerequisites: [f06-sandboxed-code]
-    summary: 把 MCP 放在内部 Tool Contract 之外的边界适配层。
-    question: 协议便利性如何不反向污染领域模型？
-    artifact: MCP boundary adapter
+    summary: 把 Model Context Protocol（MCP）放在外围适配层，防止外部协议变更或不可信 MCP Server 污染内部领域模型。
+    question: 怎么享受 MCP 工具生态的便利，同时守住内部类型校验、权限控制和安全隔离？
+    artifact: MCP 适配层设计（当前为设计草案）
     references: [docs/adrs/0001-framework-boundaries.md]
     capabilities: [mcp-adapter, external-tools]
     expected_trace: [discover, authorize, invoke, normalize]
     failure_cases: [schema-drift, untrusted-server, permission-escalation]
     acceptance: [internal-contract-stable, server-trust-explicit]
     eval_suites: [frontier-mcp-candidate]
+    naive_failure: 把外部 MCP Server 暴露的所有工具不经筛选直接塞给模型，结果对方一改 Schema 导致本地崩溃，或者恶意 MCP 工具在描述里藏提示注入诱导越权。
+    io_flow: |
+      输入：MCP Server 工具清单与调用请求
+      处理：在适配层将 MCP 工具映射为本地 `ToolSpec`（显式标注权限、副作用和 `untrusted=True`）→ 经 `ToolPolicy` 鉴权 → 调用 MCP 并把返回值归一化为 `Evidence` 或结构化错误码。
+      输出：与本地工具格式完全一致的调用记录与结果。
+    run_command: uv run pytest tests/contracts/test_tool_contracts.py
+    expected_behavior: 当前为前沿设计实验；运行工具接口测试可查看内部 `ToolSpec` 和错误码标准，所有外部 MCP 工具都应先适配到这套标准再进入运行时。
+    tradeoffs: 统一协议降低了接入第三方工具的重复开发量，但每个外部 Server 都是新的故障点和安全边界，不能省略鉴权与超时熔断。
+
   - id: f08-a2a
     order: 108
     track: frontier
-    title: A2A
+    title: A2A 跨服务远程 Agent 协作
     status: scaffold
     prerequisites: [f07-mcp]
-    summary: 只在跨团队、跨服务和远程任务生命周期确实存在时采用 A2A。
-    question: 这是远程 Agent 协作，还是一个进程内的普通函数调用？
-    artifact: remote-agent protocol experiment
+    summary: 只有在确实存在跨团队、跨服务和长生命周期异步任务边界时，才引入 Agent-to-Agent（A2A）远程协议。
+    question: 眼前这个协作场景真的需要跨网络远程协议，还是其实就是一个进程内的普通函数调用？
+    artifact: 远程 Agent 协作设计（当前为设计草案）
     references: [docs/adrs/0001-framework-boundaries.md]
     capabilities: [a2a, remote-task-lifecycle]
     expected_trace: [submit, stream, artifact, complete]
     failure_cases: [lost-correlation, duplicate-task, trust-mismatch]
     acceptance: [remote-boundary-real, trace-correlated]
     eval_suites: [frontier-a2a-candidate]
+    naive_failure: 本来同一个代码库里的两个模块，强行拆成两个 HTTP Agent 服务通过 A2A 互相发自然语言消息，白白引入网络超时、分布式追踪断裂、重试幂等和鉴权同步等一整套分布式难题。
+    io_flow: |
+      输入：跨服务任务请求（带全局 `trace_id` 与幂等键）
+      处理：提交远程任务 → 监听状态流或回调 → 校验返回的 `Artifact` 签名与来源 → 汇总回本地 `RunResult`。
+      输出：可跨服务串联追踪的远程交付物。
+    run_command: uv run agent-lab verify
+    expected_behavior: 当前为前沿设计实验；先确保单进程内的离线校验全通，只有在组织或部署边界真实存在时再评估 A2A。
+    tradeoffs: A2A 适合跨团队异构 Agent 的松耦合协作；但在单团队单服务内部，直接用强类型函数或 LangGraph 子图更简单、更快、也更好排查。
+
   - id: f09-online-evals
     order: 109
     track: frontier
-    title: Online Evals
+    title: 线上抽样评测与告警
     status: scaffold
     prerequisites: [14-production-loop]
-    summary: 对真实流量设置采样、成本和隐私策略，并把失败回流离线数据集。
-    question: 哪些线上信号足以触发告警，哪些需要人工复核？
-    artifact: online evaluation policy
+    summary: 对真实线上流量配置抽样率、预算上限和隐私脱敏规则，把评测器异常与业务失败分开告警。
+    question: 线上哪些指标掉下来应该立刻报警，哪些只需要抽样进人工复核队列？
+    artifact: 线上评测策略设计（当前为设计草案）
     references: [docs/adrs/0003-evaluation-semantics.md]
     capabilities: [online-eval, sampling, alerting]
     expected_trace: [sample, evaluate, alert, promote]
     failure_cases: [biased-sample, privacy-leak, judge-outage]
     acceptance: [sampling-explicit, errors-separated]
     eval_suites: [frontier-online-eval-candidate]
+    naive_failure: 对 100% 线上请求同步跑昂贵的 LLM Judge，把接口延迟和账单直接翻倍；更糟的是 Judge 接口限流报错时直接触发“业务质量暴跌”误报，把值班同学半夜吵醒。
+    io_flow: |
+      输入：异步旁路采集的脱敏线上 Trace
+      处理：按流量分层抽样 → 先跑零成本确定性规则（引用完整、无越权、无超时），再对抽样样本跑语义评测 → 分别监控业务 `FAIL` 率与评测器 `ERROR` 率。
+      输出：趋势看板、分级告警以及待人工复核的异常样本池。
+    run_command: uv run pytest tests/integration/test_evaluation.py
+    expected_behavior: 当前为前沿设计实验；运行离线评测单测可验证“评测器异常归入 `ERROR`、不污染业务通过率”的核心逻辑。
+    tradeoffs: 线上抽样评测能尽早发现离线测试覆盖不到的分布偏移，但需要持续投入抽样成本、脱敏合规和误报治理。
+
   - id: f10-adaptive-routing
     order: 110
     track: frontier
-    title: Adaptive Routing
+    title: 基于数据指标的模型与架构自适应路由
     status: scaffold
     prerequisites: [f09-online-evals]
-    summary: 用质量、成本和延迟数据决定模型或架构路由，不凭感觉升级复杂度。
-    question: 路由策略在哪些分布变化下会失效？
-    artifact: routing benchmark
+    summary: 用真实评测集上的准确率、延迟和成本数据来决定何时走轻模型/Workflow、何时升级重模型/复杂图，并设置回滚阈值。
+    question: 路由策略在用户提问分布变化时会怎么失效，怎么防止成本悄悄失控？
+    artifact: 路由基准实验设计（当前为设计草案）
     references: [docs/adrs/0003-evaluation-semantics.md]
     capabilities: [adaptive-routing, cost-quality-tradeoff]
     expected_trace: [classify, route, run, compare]
     failure_cases: [distribution-shift, cost-spike, silent-quality-drop]
     acceptance: [baseline-comparison, rollback-threshold]
     eval_suites: [frontier-routing-candidate]
+    naive_failure: 拍脑袋写个分类器把“看起来简单”的问题路由给小模型，上线后没有持续对照基线评测，结果复杂边缘问题被误判走弱分支，用户投诉激增却查不出原因。
+    io_flow: |
+      输入：`RunRequest` → 轻量特征分类器（或规则路由）
+      处理：根据任务复杂度路由到 `workflow` / 小模型 / 强模型，同时保留小比例对照流量跑固定基线，持续比较两者的通过率、P95 延迟和单次成本。
+      输出：带路由决策标签的 `RunResult` 与可触发自动回滚的质量/成本对比指标。
+    run_command: uv run agent-lab eval --suite fast
+    expected_behavior: 当前为前沿设计实验；可先用 `fast` 评测集对比 `workflow` 与 `langgraph` 在同一批用例上的表现，建立路由基线。
+    tradeoffs: 自适应路由在流量大、任务难度分化明显时能大幅降本提速，但引入了分类器误判风险和额外维护成本；中小流量场景直接选一个稳妥基线往往更划算。

@@ -1,61 +1,63 @@
-# 06-langgraph-runtime · LangGraph Runtime
+# 06-langgraph-runtime · 用 LangGraph 实现显式状态图
 
-> 状态：`executable`。离线实现与自动化验收均已接入。
+> 当前状态：`executable` — 可执行（已完成离线实现与自动化测试）
 
-把同一任务实现为显式状态图，比较额外复杂度带来的能力。
+把同一个 Trusted Research 任务改写为 LangGraph StateGraph，并和普通 Workflow 在同一套测试集上对比。
 
-- 前置：[05-context-engineering](../05-context-engineering/)
-- 产物：`LangGraphResearchRuntime`
-- 能力：`typed-stategraph`, `conditional-routing`, `runtime-parity`
+- **核心问题**：引入自定义状态图多写了哪些代码，具体换来了哪些能力？
+- **前置实验**：[05-context-engineering](../05-context-engineering/README.md)
+- **关键产物**：LangGraphResearchRuntime
+- **覆盖能力**：`typed-stategraph`, `conditional-routing`, `runtime-parity`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**哪些状态、分支和恢复需求值得引入自定义图？**
+把所有分支和重试逻辑堆在一个几百行的 `while` 循环里，既画不出执行路径，也很难在中间某一步停下来查看状态或从断点续跑。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`RunRequest` → 初始化 `ResearchGraphState`（含 `visited: Annotated[list[str], operator.add]` 累加器）
+处理：`START → authorize` →（条件边：失败直达 `finalize`，通过进入 `retrieve`）→（条件边：无证据直达 `finalize`，有证据进入 `validate_evidence`）→（条件边：全被隔离直达 `finalize`，否则进入 `synthesize → verify → finalize → END`）
+输出：由 `_to_result()` 转换为与 Workflow 结构完全一致的 `RunResult`。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 authorize → retrieve → validate_evidence → synthesize → verify → finalize
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `LangGraphResearchRuntime`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/runtimes/graph.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/runtimes/graph.py)
-- [`tests/graph/test_graph_runtime.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/tests/graph/test_graph_runtime.py)
+- [`src/agent_lab/runtimes/graph.py`](../../src/agent_lab/runtimes/graph.py)
+- [`tests/graph/test_graph_runtime.py`](../../tests/graph/test_graph_runtime.py)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab run --goal "LangGraph 的 checkpointer 和 Store 有什么区别？" --runtime langgraph
+uv run pytest tests/graph/test_graph_runtime.py
+```
+
+**预期现象**：`langgraph` 运行时产出与 `workflow` 一致的引用结论和状态码，且 `trajectory` 中清晰记录每个经过的图节点名称。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `wrong-route`
 - `missing-terminal`
 - `citation-contract-failed`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `same-domain-contract`
 - `expected-node-sequence`
 
-关联 suite：`trusted-research-fast-v1`
+关联评测集：`trusted-research-fast-v1`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+相比普通 Python 函数，StateGraph 需要维护可序列化的 `TypedDict` 状态和条件边路由函数，样板代码更多；换来的是可视化拓扑、内置 `recursion_limit` 保护，以及直接接入 Checkpointer 和人工审批的能力。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

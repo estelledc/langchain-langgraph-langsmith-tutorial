@@ -1,64 +1,37 @@
----
-layout: default
-title: RFC 0001 · Agent Engineering Lab
----
+# RFC 0001：项目定位与范围
 
-# RFC 0001：产品范围
+## 核心定位
 
-## 决定
+这个仓库不是“LangChain API 使用手册”，而是一套**按工程问题组织的 Agent 可执行实验室**。
 
-仓库从“按 LangChain API 排课的中文教程”重构为“按 Agent 工程能力组织的可执行实验室”。
+比起“怎么调通一个框架的某个方法”，我们优先回答四个线上躲不开的问题：
+1. 任务的输入、预算、权限和成功标准在代码里怎么写清楚？
+2. Agent 在执行过程中调了什么工具、用了什么证据、花了多少步？
+3. 一旦出错，怎么一眼定位是最终回答错、单步工具调用错，还是状态流转错？
+4. 修完一个 Bug 之后，怎么把它固化成以后每次提交都会自动检查的回归用例？
 
-核心问题不再是“会不会调用某个框架”，而是：
+## 保持稳定的核心层
 
-1. 任务成功的合同是什么？
-2. Agent 使用了哪些工具、证据与预算？
-3. 失败发生在最终答案、单步决策还是完整轨迹？
-4. 修复能否成为永久回归资产？
+- 强类型的请求（`RunRequest`）、预算（`Budget`）、证据（`Evidence`）、引用（`Citation`）、产物（`Artifact`）和结果（`RunResult`）。
+- 工具的权限声明、副作用标记、幂等键与结构化错误码。
+- 单次调用上下文（`RunContext`）、会话状态（Thread State）与跨会话记忆（Memory Store）的清晰隔离。
+- 动作级 Trace、分层数据集、确定性评测器与验证快照。
+- 完全离线、不需要 API Key 就能跑通的检索 Fixture 与确定性 Workflow 基线。
 
-## 稳定核心
+## 可以随时替换的外围实现
 
-- Typed request、budget、evidence、artifact 与 outcome。
-- 工具权限、副作用、幂等和错误语义。
-- Context、thread state、cross-thread memory 的生命周期边界。
-- Trace、dataset、grader、regression 与 verification passport。
-- 无 API Key 可运行的 fixture 和 deterministic workflow。
+- LangChain `create_agent`
+- 自定义 LangGraph 状态图
+- LangSmith 云端追踪与评测
+- Deep Agents、MCP、A2A 与各类真实大模型 API
 
-## 可替换实现层
+外围框架和厂商 SDK 可以随版本演进替换，但不能反向侵入领域数据结构和离线测试集。
 
-- LangChain `create_agent`。
-- 自定义 LangGraph。
-- LangSmith tracing / evaluation / deployment。
-- Deep Agents、MCP、A2A 与真实模型提供商。
+## 明确不做（Non-Goals）
 
-这些实现可以变化，但不得反向污染领域合同和离线数据集。
-
-## 教学主线
-
-每个实验遵循：
-
-```text
-Frame → Predict → Build → Break → Trace → Evaluate → Reflect → Promote
-```
-
-第一条垂直切片是 Trusted Research：fixture 检索、结构化证据、引用校验、无证据拒答、轨迹评测和验证护照。
-
-## 非目标
-
-- 不做 LangChain 全 API 百科。
-- 不默认引入多 Agent、自动规划或宿主机代码执行。
-- 不开发自有生产控制台。
-- 不把 message history 等同于长期记忆。
-- 不用 LLM Judge 代替 schema、权限、预算和引用完整性检查。
-- 不把离线 fixture、模型实验或 CI 绿色描述成线上真实成功。
-
-## V2 验收
-
-- fresh clone 后 `uv sync --frozen` 成功。
-- `uv run agent-lab verify` 在没有 API Key 时通过。
-- Workflow 与 LangGraph 对同一 fixture 数据集给出一致的可追溯结果。
-- 每个关键结论都引用 Evidence ID。
-- 工具错误、未知答案、注入文本和预算耗尽都有回归样例。
-- `UNKNOWN` 与 `ERROR` 不产生质量分。
-- Pages 构建前执行 Python、eval、课程元数据和站点门禁。
-- 发布产物包含 commit、lock、dataset 和 gate 摘要。
+- 不做 LangChain / LangGraph 全量 API 百科。
+- 不在没有证据证明单 Agent 不够用时，强行引入多 Agent 或宿主机任意代码执行。
+- 不自研一套重型生产运维控制台。
+- 不把原始聊天记录直接当成长期记忆。
+- 不用 LLM 当裁判去检查本来就能用代码确定判定的规则（Schema、权限、预算、调用次数、引用 ID 存在性）。
+- 不把离线测试或 CI 绿灯夸大成“线上生产已验证”。

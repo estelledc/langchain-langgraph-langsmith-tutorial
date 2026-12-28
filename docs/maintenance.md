@@ -1,29 +1,24 @@
----
-layout: default
-title: Maintenance
-description: 依赖、数据集、课程、外部验证与发布的维护合同。
----
+# 仓库维护说明
 
-# Maintenance
+## 每次提交前必跑
 
-## 每个 PR
+```bash
+uv sync --frozen
+uv run agent-lab verify
+```
 
-- `uv sync --frozen`。
-- `uv run agent-lab verify`。
-- Jekyll build + rendered site + HTML-Proofer。
-- 行为变化必须对应 test 或 dataset case。
+凡是修改了运行时行为、工具安全规则或评测逻辑，都必须补充对应的单元测试或 JSONL 数据集用例，不能只靠口头描述“已手工验证”。
 
 ## 依赖更新
 
-只在独立分支更新 lock。先验证最低/最高支持 Python，再运行离线门禁。Provider、LangSmith 或 Deep Agents 的外部行为必须单独记录 live receipt，不能由 import smoke 替代。
+- 只在单独分支更新 `uv.lock`，避免把依赖升级和业务改动混在同一个提交里。
+- 升级后优先在支持的最低和最高 Python 版本（3.11 / 3.13）上跑通离线校验。
+- 涉及真实模型、LangSmith 或 Deep Agents 的外部兼容性变化，必须实测记录结果，不能只靠 `import` 不报错就宣布兼容。
 
-## 数据集
+## 数据集分层维护
 
-- capability 描述目标，不混入已知 bug。
-- regression 只接受可复现失败。
-- adversarial 记录攻击面，不承诺覆盖全部攻击。
-- production case 必须筛选、脱敏和 owner review。
-
-## 发布
-
-PR build 成功后才合并 master。只有 master 的 Pages deployment 成功并核验公开 URL，才能写“站点已部署”。Agent Server、online eval 和真实 provider 仍保持独立状态。
+- `datasets/capability/`：描述系统应当具备的目标能力，不混入已知 Bug 补丁。
+- `datasets/regression/`：只放已经复现并修好的失败场景，防止后续改动把旧问题重新引入。
+- `datasets/adversarial/`：记录提示注入、越权调用、恶意算术表达式和预算耗尽等对抗样本（覆盖常见攻击面，但不宣称穷尽所有攻击）。
+- `datasets/contracts/`：验证工具输入输出结构与错误码是否和代码实现保持一致。
+- 未来如果沉淀生产流量样本，必须先经过筛选、脱敏和人工复核，严禁把未脱敏的真实日志直接提交到仓库。

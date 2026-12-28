@@ -1,11 +1,11 @@
-# Agent Engineering Lab 工作约定
+# Agent Engineering Lab 协作约定
 
-- 中文环境，结论先行；先解释任务合同，再谈框架 API。
-- `src/agent_lab/domain/` 不得依赖 LangChain、LangGraph、LangSmith 或模型提供商。
-- 默认路径必须离线、无 API Key 可运行。在线模型、LangSmith、Deep Agents 和持久化后端都是可选扩展。
-- 工具输入、输出、错误、权限、副作用和幂等语义必须显式建模。
-- 不可信内容只能进入 `Evidence`，不得直接升级为事实或长期记忆。
-- 评测结果只允许 `PASS / FAIL / UNKNOWN / ERROR`；基础设施错误不得折算成质量分。
-- 修改行为时同步补充确定性测试或回归样例。先跑最小测试，交付前跑 `uv run agent-lab verify`。
-- 不提交凭证、内部地址、本机绝对路径、真实用户数据或未经筛选的生产 Trace。
-- V1 已冻结在 `v1-legacy`；只修安全或迁移入口，不在 `legacy/v1/` 继续扩课。
+- 中文环境，结论先行；先讲清楚要解决的工程问题和输入输出结构，再介绍框架 API。
+- `src/agent_lab/domain/` 只依赖标准库和 Pydantic，不得引入 LangChain、LangGraph、LangSmith 或具体模型提供商。
+- 默认路径必须完全离线、无需 API Key 就能运行。真实模型、LangSmith、Deep Agents 和持久化后端都作为可选扩展按需安装。
+- 工具的输入、输出、错误码、权限、副作用和幂等性必须用代码显式声明。
+- 来自外部或检索的不可信文本只能封装为 `Evidence`，不能直接当作事实或写入长期记忆。
+- 评测状态只允许 `PASS / FAIL / UNKNOWN / ERROR`，评测器报错不得折算成中间分（如 `0.5`）。
+- 修改代码行为时同步补充确定性测试或回归样例；交付前运行 `uv run agent-lab verify`。
+- 严禁提交凭证、内网地址、本机绝对路径、真实用户数据或未脱敏的线上 Trace。
+- 历史 V1 教程已冻结在 Git 标签 `v1-legacy`，本仓库只维护 V2 实验主线。

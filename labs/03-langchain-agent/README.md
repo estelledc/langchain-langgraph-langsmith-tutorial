@@ -1,62 +1,63 @@
-# 03-langchain-agent · LangChain create_agent
+# 03-langchain-agent · 接入 LangChain create_agent
 
-> 状态：`implemented`。实现已存在；涉及外部模型的行为仍需单独 live 验证。
+> 当前状态：`implemented` — 已实现（代码已就位，真实模型路径需单独配置 API 验证）
 
-在确定性权限外壳中接入标准模型与工具循环，并要求结构化引用。
+在代码层权限与预算外壳内部接入 LangChain 标准模型-工具循环，并强制要求返回带引用编号的结构化结果。
 
-- 前置：[02-tool-contracts](../02-tool-contracts/)
-- 产物：`LangChainResearchRuntime`
-- 能力：`create-agent`, `structured-output`, `tool-loop`
+- **核心问题**：标准工具循环已经能解决的问题，还有必要自己手写复杂状态图吗？
+- **前置实验**：[02-tool-contracts](../02-tool-contracts/README.md)
+- **关键产物**：LangChainResearchRuntime
+- **覆盖能力**：`create-agent`, `structured-output`, `tool-loop`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**简单工具循环是否已足够，还是确实需要自定义图？**
+直接把工具列表和系统提示丢给 `create_agent`，不注入预算限制也不校验结构化输出，模型可能在工具报错后无限重试烧光 Token，或者在最终回答里编造不存在的引用编号。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`RunRequest` + 显式注入的 `BaseChatModel` + `RunContext`
+处理：先由代码检查 `max_model_calls >= 1` 与权限 → 调用 `create_agent` 执行模型-工具循环并收集结构化输出 → 对引用编号执行确定性校验。
+输出：统一的 `RunResult`（模型服务异常时明确落入 `ErrorLayer.PROVIDER`，不伪装成普通业务失败）。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 validate → agent → verify
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `LangChainResearchRuntime`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/runtimes/langchain_agent.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/runtimes/langchain_agent.py)
-- [`tests/security/test_security_boundaries.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/tests/security/test_security_boundaries.py)
+- [`src/agent_lab/runtimes/langchain_agent.py`](../../src/agent_lab/runtimes/langchain_agent.py)
+- [`tests/security/test_security_boundaries.py`](../../tests/security/test_security_boundaries.py)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run pytest tests/security/test_security_boundaries.py
+```
+
+**预期现象**：离线安全测试会验证模型预算为 0 时直接拦截、外部检索输出被标记为不可信、不会触发未授权工具调用；如需跑真实模型，需先执行 `uv sync --extra provider-openai` 并显式传入模型实例。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `model-budget-zero`
 - `provider-error`
 - `invalid-citation`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `model-is-injected`
 - `provider-error-is-not-score`
 - `tool-output-untrusted`
 
-关联 suite：`live-provider-candidate`
+关联评测集：`live-provider-candidate`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+`create_agent` 集成快、样板代码少，适合简单的“思考 → 调工具 → 回答”循环；但一旦需要精细的分支路由、人工审批挂起或状态断点恢复，就该切到 LangGraph。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

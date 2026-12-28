@@ -1,60 +1,61 @@
-# f02-context-compaction · Context Compaction
+# f02-context-compaction · 上下文压缩策略对比
 
-> 状态：`scaffold`。当前只有实验合同，不代表能力已实现或验证。
+> 当前状态：`scaffold` — 设计草案（提供问题拆解、数据流与取舍说明，尚未接入默认代码实现）
 
-比较 trim、summary 和 notes 的信息损失、成本与延迟。
+对比滑动窗口裁剪（trim）、摘要压缩（summary）和结构化笔记（notes）的信息损失、延迟与成本。
 
-- 前置：[f01-filesystem-context](../f01-filesystem-context/)
-- 产物：`compaction comparison`
-- 能力：`context-compaction`
+- **核心问题**：压缩上下文省下的 Token，是否抵得过关键约束或数字被摘要丢掉的风险？
+- **前置实验**：[f01-filesystem-context](../f01-filesystem-context/README.md)
+- **关键产物**：压缩策略对照实验设计（当前为设计草案）
+- **覆盖能力**：`context-compaction`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**压缩省下的 token 是否抵得过事实丢失？**
+一遇到长对话就无脑调用大模型做“前情提要”，结果把早期用户定下的硬约束（比如“预算不超过 500”或“不要查外部库”）总结没了，还多付了一次摘要模型的调用延迟。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：超长历史消息流 + 原始任务约束
+处理：在相同测试用例上分别应用 trim / summary / 结构化状态抽取，对比压缩前后的约束保留率、最终任务通过率与总 Token 消耗。
+输出：成对评测对比表（准确率变化 vs 成本/延迟变化）。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 measure → compact → replay → compare
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `compaction comparison`。实现入口：
+相关源码与测试文件：
 
-- [`docs/adrs/0004-memory-model.md`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/docs/adrs/0004-memory-model.md)
+- [`docs/adrs/0004-memory-model.md`](../../docs/adrs/0004-memory-model.md)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab eval --suite fast
+```
+
+**预期现象**：当前为前沿设计实验；先以 `fast` 评测集作为未压缩基线，后续引入压缩策略时必须保证关键约束用例不回退。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `lost-constraint`
 - `stale-summary`
 - `hidden-cost`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `paired-eval`
 - `loss-reported`
 
-关联 suite：`frontier-compaction-candidate`
+关联评测集：`frontier-compaction-candidate`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+压缩能在超长会话里避免触顶和降本，但任何有损压缩都会引入信息丢失风险，硬约束应保存在结构化 State 字段而非依赖文本摘要。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

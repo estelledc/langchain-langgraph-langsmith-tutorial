@@ -1,60 +1,61 @@
-# f03-agent-skills · Agent Skills
+# f03-agent-skills · 按需加载的 Agent Skills 与供应链安全
 
-> 状态：`scaffold`。当前只有实验合同，不代表能力已实现或验证。
+> 当前状态：`scaffold` — 设计草案（提供问题拆解、数据流与取舍说明，尚未接入默认代码实现）
 
-将程序性知识按需加载，同时审计来源、版本和不可信指令。
+把领域操作指南封装为按需加载的 Skill，同时严格审计来源、版本号和权限边界。
 
-- 前置：[f02-context-compaction](../f02-context-compaction/)
-- 产物：`skill trust contract`
-- 能力：`progressive-disclosure`, `skill-versioning`
+- **核心问题**：引入外部 Skill 到底是在复用知识，还是在给系统开一个提示注入后门？
+- **前置实验**：[f02-context-compaction](../f02-context-compaction/README.md)
+- **关键产物**：Skill 安全加载设计（当前为设计草案）
+- **覆盖能力**：`progressive-disclosure`, `skill-versioning`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**Skill 是知识模块，还是新的供应链攻击面？**
+直接从网上拉取第三方 Skill 文档拼进 System Prompt，既不锁定版本也不限制工具权限，恶意 Skill 一句话就能诱导 Agent 泄露环境变量或越权删数据。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：任务意图 → 匹配本地受控 Skill 目录的元数据（名称、版本、来源）
+处理：校验来源可信度与允许的工具白名单 → 仅加载当前任务需要的 Skill 正文 → 执行时仍受代码层 `ToolPolicy` 约束。
+输出：带 Skill 版本记录的运行结果。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 discover → validate → load → execute
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `skill trust contract`。实现入口：
+相关源码与测试文件：
 
-- [`docs/adrs/0005-tool-security.md`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/docs/adrs/0005-tool-security.md)
+- [`docs/adrs/0005-tool-security.md`](../../docs/adrs/0005-tool-security.md)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run pytest tests/security/test_security_boundaries.py
+```
+
+**预期现象**：当前为前沿设计实验（参见 `skills/README.md`）；运行现有安全测试可确认代码层权限策略始终高于文本指令。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `untrusted-skill`
 - `version-drift`
 - `overbroad-permission`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `source-recorded`
 - `permissions-bounded`
 
-关联 suite：`frontier-skills-candidate`
+关联评测集：`frontier-skills-candidate`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+按需加载能大幅减少 System Prompt 体积、方便团队复用流程经验，但每个外部 Skill 都是新的供应链风险面，必须纳入代码评审和版本管理。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

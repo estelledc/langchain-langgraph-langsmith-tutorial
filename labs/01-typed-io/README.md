@@ -1,61 +1,62 @@
-# 01-typed-io · Typed I/O 与结构化结果
+# 01-typed-io · 强类型输入输出与状态不变量
 
-> 状态：`executable`。离线实现与自动化验收均已接入。
+> 当前状态：`executable` — 可执行（已完成离线实现与自动化测试）
 
-用 RunRequest、Budget、Evidence 和 RunResult 把成功与失败说清楚。
+用 Pydantic 不可变模型定义 RunRequest、Budget、Evidence 和 RunResult，在代码层直接拦截非法状态。
 
-- 前置：[00-no-agent-baseline](../00-no-agent-baseline/)
-- 产物：`framework-neutral domain contracts`
-- 能力：`typed-request`, `typed-outcome`, `evidence-hash`
+- **核心问题**：哪些业务不变量应该在构造对象时直接报错，而不是指望模型或调用方自觉遵守？
+- **前置实验**：[00-no-agent-baseline](../00-no-agent-baseline/README.md)
+- **关键产物**：领域数据结构（FrozenModel + RunResult 校验器）
+- **覆盖能力**：`typed-request`, `typed-outcome`, `evidence-hash`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**哪些状态应该由代码拒绝，而不是让模型猜？**
+用裸 `dict` 或纯字符串在模块间传数据，容易出现“状态写了 `completed` 却没答案”“引用了根本不存在的来源编号”“拼错字段名被静默忽略”等线上隐蔽 Bug。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：原始字典或参数 → 构造 `RunRequest` / `Evidence.from_content()` / `Citation` / `RunResult`
+处理：`FrozenModel`（`extra="forbid", frozen=True`）禁止多余字段与运行期篡改；`Evidence.from_content()` 自动计算规范化 UTF-8 的 SHA-256 哈希；`RunResult.validate_result_contract()` 强制检查 `completed` 非空答案、证据 ID 唯一、引用 ID 全部存在。
+输出：通过校验的不可变领域对象，或立刻抛出 `pydantic.ValidationError`。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 validate
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `framework-neutral domain contracts`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/domain/models.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/domain/models.py)
-- [`tests/unit/test_domain.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/tests/unit/test_domain.py)
+- [`src/agent_lab/domain/models.py`](../../src/agent_lab/domain/models.py)
+- [`tests/unit/test_domain.py`](../../tests/unit/test_domain.py)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run pytest tests/unit/test_domain.py
+```
+
+**预期现象**：所有非法构造（空答案的 `completed`、重复 `evidence_id`、悬空引用、多余未知字段）都会在单测中被 `ValidationError` 拦截。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `missing-answer`
 - `missing-evidence-id`
 - `duplicate-evidence-id`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `invalid-contract-fails`
 - `completed-requires-answer`
 
-关联 suite：`trusted-research-fast-v1`
+关联评测集：`trusted-research-fast-v1`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+强类型建模前期会多写一些数据结构代码，变更字段时需要同步更新测试；换来的是运行时错误大幅前移，并且所有运行时共用同一份评测输入输出。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

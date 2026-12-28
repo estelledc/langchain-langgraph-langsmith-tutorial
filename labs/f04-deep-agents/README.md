@@ -1,61 +1,64 @@
-# f04-deep-agents · Deep Agents Harness
+# f04-deep-agents · Deep Agents 可选适配器
 
-> 状态：`implemented`。实现已存在；涉及外部模型的行为仍需单独 live 验证。
+> 当前状态：`implemented` — 已实现（代码已就位，真实模型路径需单独配置 API 验证）
 
-用可选适配器比较规划、文件系统和 subagents 是否改善长任务。
+通过延迟加载的可选适配器接入 Deep Agents，在同一批任务上验证“规划 + 文件系统 + 子 Agent”是否真的带来收益。
 
-- 前置：[f03-agent-skills](../f03-agent-skills/)
-- 产物：`lazy Deep Agents adapter`
-- 能力：`deep-agent`, `planning`, `context-offload`
+- **核心问题**：更重的 Harness 架构具体在哪些长任务上跑赢了普通 LangGraph，代价是什么？
+- **前置实验**：[f03-agent-skills](../f03-agent-skills/README.md)
+- **关键产物**：延迟加载的 Deep Agents 适配器
+- **覆盖能力**：`deep-agent`, `planning`, `context-offload`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**Harness 的额外复杂度在哪些 case 上真的换来收益？**
+把实验性框架直接写进核心依赖，一旦上游包更新或接口变动就拖垮整个主干 CI；或者在 2 步就能答完的简单查询上也启动规划器和子 Agent，平白多花 5 倍时间和 Token。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`RunRequest` + 显式注入的模型与工具
+处理：`src/agent_lab/adapters/deepagents.py` 在调用时延迟 `import deepagents`；未安装 `experimental` 扩展时直接抛出带安装提示的明确错误；安装后映射到同一 `RunResult`。
+输出：与核心运行时结构一致的 `RunResult`，便于直接进同一套评测脚本横向对比。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 plan → delegate → synthesize
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `lazy Deep Agents adapter`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/adapters/deepagents.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/adapters/deepagents.py)
-- [`docs/adrs/0006-provider-strategy.md`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/docs/adrs/0006-provider-strategy.md)
+- [`src/agent_lab/adapters/deepagents.py`](../../src/agent_lab/adapters/deepagents.py)
+- [`docs/adrs/0006-provider-strategy.md`](../../docs/adrs/0006-provider-strategy.md)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run pytest tests/unit/test_domain.py
+# 如需安装并体验 Deep Agents 扩展：
+# uv sync --extra experimental
+```
+
+**预期现象**：默认离线环境下不依赖 `deepagents` 即可通过全部测试；安装 `experimental` 扩展后才启用该适配器。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `dependency-drift`
 - `context-bloat`
 - `needless-delegation`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `optional-dependency`
 - `same-domain-outcome`
 
-关联 suite：`frontier-deepagents-candidate`
+关联评测集：`frontier-deepagents-candidate`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+Deep Agents 适合多步骤、需要拆解子任务和落盘中间产物的复杂长任务，但在短平快查询上会显著增加调用次数、延迟和调试难度。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

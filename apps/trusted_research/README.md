@@ -1,10 +1,10 @@
 # Trusted Research
 
-V2 的首个纵向切片。入口：
+这是仓库里第一个完整跑通的端到端示例。直接运行：
 
 ```bash
 uv run agent-lab run --goal "LangGraph 的 checkpointer 和 Store 有什么区别？"
 uv run agent-lab eval --suite fast
 ```
 
-它支持 fixture search、typed Evidence、引用校验、无证据拒答、注入隔离、预算和结构化 Trace。默认实现不联网、不调用模型。
+默认实现完全离线、不调外部模型，覆盖本地 fixture 检索、强类型 `Evidence` 封装、引用 ID 校验、无证据拒答、提示注入隔离、预算限制和结构化 Trace。

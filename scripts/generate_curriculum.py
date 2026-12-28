@@ -9,11 +9,11 @@ from typing import Any
 
 import yaml
 
-STATUS_NOTES = {
-    "executable": "离线实现与自动化验收均已接入。",
-    "implemented": "实现已存在；涉及外部模型的行为仍需单独 live 验证。",
-    "configured": "部署或集成合同已配置；外部结果以实际 receipt 为准。",
-    "scaffold": "当前只有实验合同，不代表能力已实现或验证。",
+STATUS_LABELS = {
+    "executable": "可执行（已完成离线实现与自动化测试）",
+    "implemented": "已实现（代码已就位，真实模型路径需单独配置 API 验证）",
+    "configured": "已配置（本地服务与 CI 配置已就位，线上部署需额外配置鉴权与持久化）",
+    "scaffold": "设计草案（提供问题拆解、数据流与取舍说明，尚未接入默认代码实现）",
 }
 
 
@@ -24,9 +24,9 @@ def load_curriculum(root: Path) -> dict[str, Any]:
 def render_index(curriculum: dict[str, Any]) -> str:
     labs = sorted(curriculum["labs"], key=lambda item: item["order"])
     lines = [
-        "# Agent Engineering Labs",
+        "# Agent Engineering Labs（25 篇实验指南）",
         "",
-        "课程不是按框架 API 排序，而是按任务合同、工具、上下文、状态、证据和评测能力推进。状态字段是证据边界，不是进度装饰。",
+        "这套实验不按框架 API 手册排顺序，而是按真实工程问题推进：先用最简单的离线 Python 流水线把数据结构、工具安全、状态流转、检索引用和自动化评测做扎实，再决定要不要引入更重的框架或前沿扩展。",
         "",
     ]
     for track_id in ("core", "frontier"):
@@ -38,96 +38,101 @@ def render_index(curriculum: dict[str, Any]) -> str:
                 "",
                 track["description"],
                 "",
-                "| 实验 | 状态 | 产物 | 核心问题 |",
+                "| 实验 | 当前状态 | 核心产物 | 解决什么问题 |",
                 "|---|---|---|---|",
             ]
         )
         for lab in selected:
             lines.append(
-                f"| [{lab['id']} · {lab['title']}]({lab['id']}/) | "
+                f"| [{lab['id']} · {lab['title']}]({lab['id']}/README.md) | "
                 f"`{lab['status']}` | {lab['artifact']} | {lab['question']} |"
             )
         lines.append("")
     lines.extend(
         [
-            "## 状态语义",
+            "## 状态说明",
             "",
-            "- `executable`：离线实现与自动化验收均已接入。",
-            "- `implemented`：代码已存在，但 live provider 或外部系统行为未在默认门禁中验证。",
-            "- `configured`：集成与部署配置已存在，不能替代真实部署 receipt。",
-            "- `scaffold`：只有实验合同，不能描述为已完成能力。",
+            "- `executable`：已完成离线代码实现与自动化测试，拉下来直接可跑。",
+            "- `implemented`：核心代码已写好，但涉及外部模型或可选扩展，需要按需安装 extra 或配置 API Key 实测。",
+            "- `configured`：本地服务入口与 CI 校验已配好，不等同于已上线生产环境。",
+            "- `scaffold`：前沿或生产闭环专题，当前提供架构设计、失效模式与取舍分析，不虚标为已完成代码。",
             "",
-            "V1 教程保存在 [`v1-legacy`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/tree/v1-legacy)。",
+            "> 历史版本说明：早期 4 周 16 篇的 LangChain Tutorial Zero 已归档在 Git 标签 [`v1-legacy`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/tree/v1-legacy)。",
             "",
         ]
     )
     return "\n".join(lines)
 
 
+def _indent_block(text: str) -> list[str]:
+    return [line.rstrip() for line in text.strip().splitlines()]
+
+
 def render_lab(lab: dict[str, Any]) -> str:
-    prerequisite_text = ", ".join(f"[{item}](../{item}/)" for item in lab["prerequisites"]) or "无"
-    reference_lines = [
-        f"- [`{path}`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/{path})"
-        for path in lab["references"]
-    ]
+    prerequisite_text = (
+        ", ".join(f"[{item}](../{item}/README.md)" for item in lab["prerequisites"]) or "无"
+    )
+    reference_lines = [f"- [`{path}`](../../{path})" for path in lab["references"]]
+    io_lines = _indent_block(lab["io_flow"])
+    cmd_lines = _indent_block(lab["run_command"])
+
     lines = [
         f"# {lab['id']} · {lab['title']}",
         "",
-        f"> 状态：`{lab['status']}`。{STATUS_NOTES[lab['status']]}",
+        f"> 当前状态：`{lab['status']}` — {STATUS_LABELS[lab['status']]}",
         "",
         lab["summary"],
         "",
-        f"- 前置：{prerequisite_text}",
-        f"- 产物：`{lab['artifact']}`",
-        f"- 能力：{', '.join(f'`{item}`' for item in lab['capabilities'])}",
+        f"- **核心问题**：{lab['question']}",
+        f"- **前置实验**：{prerequisite_text}",
+        f"- **关键产物**：{lab['artifact']}",
+        f"- **覆盖能力**：{', '.join(f'`{item}`' for item in lab['capabilities'])}",
         "",
-        "## 1. Frame",
+        "## 1. 为什么朴素做法会出问题",
         "",
-        f"先回答：**{lab['question']}**",
+        lab["naive_failure"],
         "",
-        "不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。",
+        "## 2. 输入 → 处理 / 状态 → 输出",
         "",
-        "## 2. Predict",
+        *io_lines,
         "",
-        "在运行前预测可观察轨迹：",
+        "预期可观察的关键步骤：",
         "",
         "```text",
         " → ".join(lab["expected_trace"]),
         "```",
         "",
-        "## 3. Build",
+        "## 3. 代码入口与动手运行",
         "",
-        f"完成或审查 `{lab['artifact']}`。实现入口：",
+        "相关源码与测试文件：",
         "",
         *reference_lines,
         "",
-        "## 4. Break",
+        "运行命令：",
         "",
-        "主动制造这些失败，不要只跑 happy path：",
+        "```bash",
+        *cmd_lines,
+        "```",
+        "",
+        f"**预期现象**：{lab['expected_behavior']}",
+        "",
+        "## 4. 主动制造失败与检查点",
+        "",
+        "不要只跑正常路径，重点核对以下失败场景：",
         "",
         *(f"- `{item}`" for item in lab["failure_cases"]),
         "",
-        "## 5. Trace",
-        "",
-        "只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。",
-        "",
-        "## 6. Evaluate",
-        "",
-        "验收合同：",
+        "确定性校验断言：",
         "",
         *(f"- `{item}`" for item in lab["acceptance"]),
         "",
-        "关联 suite：" + ", ".join(f"`{item}`" for item in lab["eval_suites"]),
+        "关联评测集：" + ", ".join(f"`{item}`" for item in lab["eval_suites"]),
         "",
-        "## 7. Reflect",
+        "## 5. 工程代价与取舍",
         "",
-        "解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。",
+        lab["tradeoffs"],
         "",
-        "## 8. Promote",
-        "",
-        "把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。",
-        "",
-        "[返回实验目录](../)",
+        "[返回全部实验目录](../README.md)",
         "",
     ]
     return "\n".join(lines)

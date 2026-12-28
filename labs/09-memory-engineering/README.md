@@ -1,62 +1,63 @@
-# 09-memory-engineering · Memory Engineering
+# 09-memory-engineering · 长期记忆分层与审批写入
 
-> 状态：`executable`。离线实现与自动化验收均已接入。
+> 当前状态：`executable` — 可执行（已完成离线实现与自动化测试）
 
-把 thread state 与 semantic、episodic、procedural memory 分开。
+把单次会话状态与跨会话的语义、情景、程序性记忆分开，并为长期记忆写入加上命名空间隔离、版本号和审批校验。
 
-- 前置：[08-evidence-first-rag](../08-evidence-first-rag/)
-- 产物：`approval-aware memory store`
-- 能力：`semantic-memory`, `episodic-memory`, `procedural-memory`, `versioned-write`
+- **核心问题**：哪些对话内容有资格沉淀成长期记忆，怎么防止一次错误对话永久污染后续会话？
+- **前置实验**：[08-evidence-first-rag](../08-evidence-first-rag/README.md)
+- **关键产物**：InMemoryStore（带审批与版本控制的记忆存储）
+- **覆盖能力**：`semantic-memory`, `episodic-memory`, `procedural-memory`, `versioned-write`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**哪些聊天内容有资格升级为长期记忆？**
+把每一轮聊天总结无条件写进全局向量库，结果用户随口开的玩笑、一次工具报错甚至外部网页里的提示注入都被当成“永久事实”，跨用户串味且无法回滚。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`MemoryWrite(namespace, key, kind, value, evidence_ids, approved_by)`
+处理：`InMemoryStore.put()` 在开启审批时检查 `approved_by` 是否为空 → 为空返回 `APPROVAL_REQUIRED`；通过则按 `(namespace, key)` 写入并自动递增 `version`；`search()` 严格限制在指定 `namespace` 内检索。
+输出：`MemoryWriteResult(status, message, record)`（含自增版本号与来源证据 ID）。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 approval → memory-write
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `approval-aware memory store`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/capabilities/memory/store.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/capabilities/memory/store.py)
-- [`tests/unit/test_memory.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/tests/unit/test_memory.py)
+- [`src/agent_lab/capabilities/memory/store.py`](../../src/agent_lab/capabilities/memory/store.py)
+- [`tests/unit/test_memory.py`](../../tests/unit/test_memory.py)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run pytest tests/unit/test_memory.py
+```
+
+**预期现象**：缺少 `approved_by` 的写入会被拒绝；同一 `(namespace, key)` 再次更新时版本号从 1 升到 2；不同 `namespace` 之间搜索完全隔离。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `unapproved-write`
 - `namespace-leak`
 - `stale-version`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `approval-required`
 - `namespace-isolated`
 - `updates-versioned`
 
-关联 suite：`memory-contract-tests`
+关联评测集：`memory-contract-tests`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+引入审批和命名空间隔离会让写入流程变重，但能避免“脏记忆滚雪球”——记住错误事实比忘记事实的修复成本高得多。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

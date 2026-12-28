@@ -1,31 +1,28 @@
-## What changed
+## 改动内容
 
-说明用户可见行为和涉及的合同/runtime/dataset/lab。
+说明用户可见行为的变化，以及涉及的运行时、数据集或实验文档。
 
-## Why
+## 为什么改
 
-根因或已观察问题是什么？为什么更小方案不够？
+要解决什么具体问题？为什么更简单的方案不够？
 
-## Evidence
+## 验证清单
 
 - [ ] `uv sync --frozen`
 - [ ] `uv run agent-lab verify`
-- [ ] `bundle exec jekyll build`
-- [ ] `uv run python scripts/check_site.py --built _site`
-- [ ] `bundle exec htmlproofer _site --disable-external --no-enforce-https --swap-urls '^/langchain-langgraph-langsmith-tutorial:'`
 
-列出新增/变化的 case_id，以及修复前后的结果。不要只写“测试通过”。
+列出新增或变更的 `case_id`，以及修改前后的输出对比，不要只写“测试通过”。
 
-## Behavior delta
+## 行为对比
 
-| Dataset / case | Before | After | Evidence |
+| 数据集 / 用例 | 修改前 | 修改后 | 验证结果 |
 |---|---|---|---|
 | | | | |
 
-## Risk and rollback
+## 风险与回滚
 
-权限、数据、成本、延迟、兼容性和回滚路径。
+说明对权限、数据、成本、延迟、兼容性的影响，以及出问题后如何回滚。
 
-## UNKNOWN
+## 未验证项（UNKNOWN）
 
-明确写出未执行的 live provider、online eval、Agent Server 或 production verification。
+明确列出本次没有跑的外部项（如真实模型 API、LangSmith 线上评测、Agent Server 部署或生产流量验证）。

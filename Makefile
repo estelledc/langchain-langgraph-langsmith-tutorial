@@ -1,4 +1,4 @@
-.PHONY: sync format lint typecheck test eval curriculum-check site-check verify site
+.PHONY: sync format lint typecheck test eval curriculum-check site-check verify
 
 sync:
 	uv sync --frozen
@@ -28,6 +28,3 @@ site-check:
 
 verify:
 	uv run agent-lab verify
-
-site:
-	bundle exec jekyll build

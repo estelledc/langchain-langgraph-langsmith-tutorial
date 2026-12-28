@@ -1,28 +1,23 @@
----
-layout: default
-title: ADR 0006 · Provider strategy
----
+# ADR 0006：模型提供商与可选依赖策略
 
-# ADR 0006：Provider 策略
+状态：已采纳
 
-状态：Accepted
+## 决策
 
-## 决定
+默认安装和 CI 校验完全离线，不依赖任何付费模型 API。真实大模型、云端追踪和实验性框架全部通过可选依赖（extras）和显式依赖注入（传入 `BaseChatModel` 实例）接入。
 
-默认安装与 CI 不依赖模型 API。Provider 通过 optional dependency 和注入的 `BaseChatModel` 接入。
+## 依赖分组
 
-依赖组：
+- **核心依赖（默认安装）**：Pydantic、PyYAML、LangChain、LangGraph 与本地领域代码。
+- **`provider-openai`**：OpenAI 兼容模型适配器。
+- **`eval-cloud`**：LangSmith 云端追踪与评测客户端。
+- **`persistence`**：SQLite Checkpointer 持久化后端。
+- **`experimental`**：Deep Agents 可选适配器。
+- **`server`**：本地 `langgraph dev` 调试服务 CLI。
+- **`dev`（默认开发组）**：`pytest`、`pytest-cov`、`mypy`、`ruff`、`jsonschema`。
 
-- `core`：Pydantic、LangChain、LangGraph 与领域代码。
-- `provider-openai`：OpenAI 兼容模型适配。
-- `eval-cloud`：LangSmith 客户端。
-- `persistence`：SQLite checkpointer。
-- `experimental`：Deep Agents。
-- `dev`：测试、lint、类型和站点合同工具。
+## 版本锁与隔离原则
 
-## 版本策略
-
-- `pyproject.toml` 声明兼容范围。
-- `uv.lock` 固定当前验证环境。
-- CI 使用 `uv sync --frozen`，不在流水线临时解析新版本。
-- optional 路径只有在凭证和预算明确时运行 live smoke；离线测试不读取 `.env`。
+- `pyproject.toml` 声明兼容版本区间，`uv.lock` 锁死可复现环境。
+- CI 和本地安装统一使用 `uv sync --frozen`，避免不同时间安装拉到不兼容的新小版本。
+- 离线单测和回归评测严禁读取 `.env` 或发起外部网络请求；真实模型测试只在明确配置凭证和预算后手动触发。

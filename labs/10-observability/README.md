@@ -1,61 +1,62 @@
-# 10-observability · Observability 与 Trace
+# 10-observability · 结构化追踪（Trace）与指标记录
 
-> 状态：`executable`。离线实现与自动化验收均已接入。
+> 当前状态：`executable` — 可执行（已完成离线实现与自动化测试）
 
-记录节点、工具、状态和终止原因，不暴露隐藏推理。
+记录有序的节点事件、工具调用详情、耗时和终止原因，用来快速定位故障，同时避免记录或暴露模型隐藏推理。
 
-- 前置：[09-memory-engineering](../09-memory-engineering/)
-- 产物：`TraceRecorder and RunMetrics`
-- 能力：`structured-trace`, `termination-reason`, `operational-metrics`
+- **核心问题**：拿到一条失败的运行记录后，怎么在 30 秒内定位是权限拦截、工具查不到还是引用校验失败？
+- **前置实验**：[09-memory-engineering](../09-memory-engineering/README.md)
+- **关键产物**：TraceRecorder 与 RunMetrics
+- **覆盖能力**：`structured-trace`, `termination-reason`, `operational-metrics`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**看到一条失败 Trace 后，如何定位是工具、路由还是证据问题？**
+只打几行散乱的 `print()` 日志，或者把模型长篇大论的思维链全塞进日志表里，真出故障时既查不到唯一的 `trace_id`，也看不出具体在哪个节点因为什么原因停下的。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：各阶段调用 `TraceRecorder.record(event, node, **attributes)`
+处理：自动分配递增的 `sequence` 序号与 UTC 时间戳，记录节点、动作和结构化属性（不记录敏感凭证和隐藏思维链）→ 运行结束汇总为 `RunResult.trajectory`、`trace_id`、`termination_reason` 和 `RunMetrics`。
+输出：可直接打印为 JSON、也可直接供轨迹评测器断言的有序事件序列。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 request_received → tool_started → tool_finished → run_completed
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `TraceRecorder and RunMetrics`。实现入口：
+相关源码与测试文件：
 
-- [`src/agent_lab/observability/tracing.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/observability/tracing.py)
-- [`src/agent_lab/domain/models.py`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/src/agent_lab/domain/models.py)
+- [`src/agent_lab/observability/tracing.py`](../../src/agent_lab/observability/tracing.py)
+- [`src/agent_lab/domain/models.py`](../../src/agent_lab/domain/models.py)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab run --goal "LangSmith 的评测闭环是什么？" --json
+```
+
+**预期现象**：终端输出完整的 `RunResult` JSON，包含 `trace_id`、按 `sequence` 递增的 `trajectory` 事件、工具调用起止时间、`metrics.elapsed_ms` 和明确的 `termination_reason`。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `missing-trace-id`
 - `hidden-reasoning-leak`
 - `ambiguous-termination`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `actions-not-thoughts`
 - `ordered-events`
 
-关联 suite：`trusted-research-fast-v1`
+关联评测集：`trusted-research-fast-v1`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+记录细粒度 Trace 会带来少量序列化与存储开销，但没有结构化轨迹就没有办法做自动化轨迹评测和线上排障。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

@@ -1,62 +1,64 @@
-# 12-regression-engineering · Regression Engineering
+# 12-regression-engineering · 回归测试集与版本化验证报告
 
-> 状态：`executable`。离线实现与自动化验收均已接入。
+> 当前状态：`executable` — 可执行（已完成离线实现与自动化测试）
 
-把 unknown、注入、越权和预算失败固化为版本化数据集。
+把查不到拒答、提示注入、越权调用和零预算等失败场景固化成 JSONL 数据集，让每次代码改动都自动回归。
 
-- 前置：[11-agent-evals](../11-agent-evals/)
-- 产物：`capability and regression datasets`
-- 能力：`capability-dataset`, `regression-dataset`, `strict-gate`
+- **核心问题**：怎么确保今天修好的一个 Agent Bug，下周改 Prompt 或升框架时不会悄悄复发？
+- **前置实验**：[11-agent-evals](../11-agent-evals/README.md)
+- **关键产物**：分层 JSONL 数据集与 SuiteRunner
+- **覆盖能力**：`capability-dataset`, `regression-dataset`, `strict-gate`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**一次修复如何变成以后永远会被检查的资产？**
+修完 Bug 后只在命令行手工试了两次“看着没问题”就合代码，下个月升级依赖或调整过滤规则时，旧问题在线上静默回归却没人知道。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`evals/suites/fast.yaml`（指定数据集文件、待测运行时列表 `["workflow", "langgraph"]` 与通过阈值）
+处理：`SuiteRunner` 加载 9 条用例，分别在两套运行时上执行（共 18 次），运行全部 5 个确定性评测器，并核对 `pass_rate == 1.0`、`unknown_rate == 0.0`、`evaluator_error_rate == 0.0`。
+输出：JSON 汇总报告（`evals/reports/fast.json`）及可归档的 `verification-passport.json`（含 Commit、锁文件哈希和数据集哈希）。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 case → runtime → trial → graders → gate
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `capability and regression datasets`。实现入口：
+相关源码与测试文件：
 
-- [`datasets/capability/trusted-research-v1.jsonl`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/datasets/capability/trusted-research-v1.jsonl)
-- [`datasets/regression/trusted-research-v1.jsonl`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/datasets/regression/trusted-research-v1.jsonl)
-- [`evals/suites/fast.yaml`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/evals/suites/fast.yaml)
+- [`datasets/capability/trusted-research-v1.jsonl`](../../datasets/capability/trusted-research-v1.jsonl)
+- [`datasets/regression/trusted-research-v1.jsonl`](../../datasets/regression/trusted-research-v1.jsonl)
+- [`evals/suites/fast.yaml`](../../evals/suites/fast.yaml)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab eval --suite fast
+uv run agent-lab passport --suite fast --output verification-passport.json
+```
+
+**预期现象**：终端输出 JSON 摘要显示 `"case_runs": 18, "pass_rate": 1.0, "unknown_rate": 0.0, "evaluator_error_rate": 0.0, "gate": "PASS"`。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `duplicate-case-id`
 - `dataset-drift`
 - `evaluator-error`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `workflow-and-graph-pass`
 - `error-rate-zero`
 
-关联 suite：`trusted-research-fast-v1`
+关联评测集：`trusted-research-fast-v1`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+维护分层数据集需要团队养成“先写失败用例再修 Bug”的纪律；短期多花十分钟写 JSONL，长期省下反复救火的时间。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

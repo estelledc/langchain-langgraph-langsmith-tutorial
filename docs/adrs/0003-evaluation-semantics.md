@@ -1,41 +1,41 @@
----
-layout: default
-title: ADR 0003 · Evaluation semantics
----
+# ADR 0003：评测状态与分级规则
 
-# ADR 0003：评测语义
+状态：已采纳
 
-状态：Accepted
+## 决策
 
-## 决定
+每个评测器（Grader）只返回四种状态之一：
 
-单个 grader 只返回：
+- `PASS`：有明确证据证明符合预期，带 `score = 1`。
+- `FAIL`：有明确证据证明不符合预期，带 `score = 0`。
+- `UNKNOWN`：用例配置或证据不足，暂时无法判定，**不带 `score`**。
+- `ERROR`：评测器代码报错或外部依赖异常，**不带 `score`**，必须保留错误详情。
 
-- `PASS`：证据足以确认满足合同。
-- `FAIL`：证据足以确认违反合同。
-- `UNKNOWN`：输入或证据不足，暂时不能判断。
-- `ERROR`：grader 或基础设施自身失败。
+汇总报告时，`UNKNOWN` 和 `ERROR` 不参与平均分计算，而是分别统计 `unknown_rate` 和 `evaluator_error_rate`。绝不允许把报错折算成 `0.5` 分。
 
-只有 `PASS/FAIL` 可以带 `score`。`UNKNOWN/ERROR` 不参加平均分，并单独统计 unknown rate 与 evaluator error rate。
+## 评测检查的先后顺序
 
-## 优先顺序
+能用确定性代码 100% 判定的问题，绝不交给 LLM 当裁判：
 
 ```text
-schema / policy / budget
-→ tool step
-→ trajectory
-→ attribution
-→ semantic judge
-→ human review
+1. Schema、权限与预算检查（代码确定性判定）
+   ↓
+2. 单步工具调用检查（工具名、参数、调用次数）
+   ↓
+3. 执行轨迹检查（预期节点子序列、禁止进入的节点）
+   ↓
+4. 证据与引用归因检查（必含证据、禁用证据、引用完整性）
+   ↓
+5. 语义质量评估（仅在确需语言判断时引入 LLM Judge）
+   ↓
+6. 人工抽检复核
 ```
 
-确定性事实不得交给 LLM Judge，包括禁止工具、参数 schema、调用次数、状态转换、引用存在性、审批和预算。
+## 数据集分工
 
-## 数据集边界
+- `capability`：定义系统目标能力。
+- `regression`：固化已经发现并修好的历史 Bug。
+- `adversarial`：测试提示注入、越权调用、恶意计算表达式和预算耗尽。
+- `contracts`：核对工具输入输出结构与错误码定义。
 
-- capability：目标能力。
-- regression：已知缺陷。
-- adversarial：注入、越权、恶意工具输出和预算攻击。
-- contracts：工具与状态合同。
-
-数据集、grader 和 prompt 独立版本化。一次模型运行不等于稳定通过；在线候选需支持多 trial 报告。
+数据集、评测器和 Prompt 各自独立维护版本。真实模型具有随机性，单次通过不等于稳定，在线评测需要支持多次运行统计。

@@ -1,60 +1,61 @@
-# f10-adaptive-routing · Adaptive Routing
+# f10-adaptive-routing · 基于数据指标的模型与架构自适应路由
 
-> 状态：`scaffold`。当前只有实验合同，不代表能力已实现或验证。
+> 当前状态：`scaffold` — 设计草案（提供问题拆解、数据流与取舍说明，尚未接入默认代码实现）
 
-用质量、成本和延迟数据决定模型或架构路由，不凭感觉升级复杂度。
+用真实评测集上的准确率、延迟和成本数据来决定何时走轻模型/Workflow、何时升级重模型/复杂图，并设置回滚阈值。
 
-- 前置：[f09-online-evals](../f09-online-evals/)
-- 产物：`routing benchmark`
-- 能力：`adaptive-routing`, `cost-quality-tradeoff`
+- **核心问题**：路由策略在用户提问分布变化时会怎么失效，怎么防止成本悄悄失控？
+- **前置实验**：[f09-online-evals](../f09-online-evals/README.md)
+- **关键产物**：路由基准实验设计（当前为设计草案）
+- **覆盖能力**：`adaptive-routing`, `cost-quality-tradeoff`
 
-## 1. Frame
+## 1. 为什么朴素做法会出问题
 
-先回答：**路由策略在哪些分布变化下会失效？**
+拍脑袋写个分类器把“看起来简单”的问题路由给小模型，上线后没有持续对照基线评测，结果复杂边缘问题被误判走弱分支，用户投诉激增却查不出原因。
 
-不要先选框架。先写清任务输入、成功条件、风险和不需要 Agent 的最小基线。
+## 2. 输入 → 处理 / 状态 → 输出
 
-## 2. Predict
+输入：`RunRequest` → 轻量特征分类器（或规则路由）
+处理：根据任务复杂度路由到 `workflow` / 小模型 / 强模型，同时保留小比例对照流量跑固定基线，持续比较两者的通过率、P95 延迟和单次成本。
+输出：带路由决策标签的 `RunResult` 与可触发自动回滚的质量/成本对比指标。
 
-在运行前预测可观察轨迹：
+预期可观察的关键步骤：
 
 ```text
 classify → route → run → compare
 ```
 
-## 3. Build
+## 3. 代码入口与动手运行
 
-完成或审查 `routing benchmark`。实现入口：
+相关源码与测试文件：
 
-- [`docs/adrs/0003-evaluation-semantics.md`](https://github.com/estelledc/langchain-langgraph-langsmith-tutorial/blob/master/docs/adrs/0003-evaluation-semantics.md)
+- [`docs/adrs/0003-evaluation-semantics.md`](../../docs/adrs/0003-evaluation-semantics.md)
 
-## 4. Break
+运行命令：
 
-主动制造这些失败，不要只跑 happy path：
+```bash
+uv run agent-lab eval --suite fast
+```
+
+**预期现象**：当前为前沿设计实验；可先用 `fast` 评测集对比 `workflow` 与 `langgraph` 在同一批用例上的表现，建立路由基线。
+
+## 4. 主动制造失败与检查点
+
+不要只跑正常路径，重点核对以下失败场景：
 
 - `distribution-shift`
 - `cost-spike`
 - `silent-quality-drop`
 
-## 5. Trace
-
-只记录节点、工具、状态、证据和终止原因。不要记录或要求模型暴露隐藏推理。
-
-## 6. Evaluate
-
-验收合同：
+确定性校验断言：
 
 - `baseline-comparison`
 - `rollback-threshold`
 
-关联 suite：`frontier-routing-candidate`
+关联评测集：`frontier-routing-candidate`
 
-## 7. Reflect
+## 5. 工程代价与取舍
 
-解释额外复杂度解决了哪个已观察问题，以及它新增了什么维护和失败成本。
+自适应路由在流量大、任务难度分化明显时能大幅降本提速，但引入了分类器误判风险和额外维护成本；中小流量场景直接选一个稳妥基线往往更划算。
 
-## 8. Promote
-
-把失败提升为 dataset case、确定性 policy、测试或版本化 learning。没有新证据时，不提升状态。
-
-[返回实验目录](../)
+[返回全部实验目录](../README.md)

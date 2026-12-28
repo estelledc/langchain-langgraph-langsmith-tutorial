@@ -1,31 +1,25 @@
----
-layout: default
-title: Compatibility
-description: Python、LangChain、LangGraph、LangSmith 与可选适配器的版本边界。
----
+# 依赖版本与兼容性
 
-# Compatibility
+`pyproject.toml` 声明兼容的版本范围，`uv.lock` 锁死当前测试通过的精确版本，确保任何机器上执行 `uv sync --frozen` 装出来的环境完全一致。
 
-V2 使用兼容范围表达支持面，`uv.lock` 固定本次验证环境。
-
-| 组件 | `pyproject.toml` | 当前锁定基线 | 默认安装 |
+| 组件 | `pyproject.toml` 声明范围 | 当前锁定基线 | 是否默认安装 |
 |---|---|---|---|
-| Python | `>=3.11,<3.14` | 3.13 | 是 |
+| Python | `>=3.11,<3.14` | 3.13（兼容 3.11 / 3.12） | 是 |
 | LangChain | `>=1.3,<2` | 1.3.14 | 是 |
 | LangGraph | `>=1.2,<2` | 1.2.9 | 是 |
-| LangSmith | `>=0.10,<1` | 0.10.10 | LangChain 传递依赖；cloud 行为不默认启用 |
+| LangSmith | `>=0.10,<1` | 0.10.10 | 作为传递依赖安装；云端上报默认关闭 |
 | Pydantic | `>=2.13,<3` | 2.13.4 | 是 |
-| langchain-openai | `>=1.4,<2` | 由 lock 固定 | 可选 |
-| SQLite checkpointer | `>=3.1,<4` | 由 lock 固定 | 可选 |
-| Deep Agents | `>=0.6,<1` | 由 lock 固定 | 可选实验 |
-| LangGraph CLI | `>=0.4.31,<1` | 由 lock 固定 | 可选本地 server |
+| `langchain-openai` | `>=1.4,<2` | 由 `uv.lock` 固定 | 可选（`provider-openai`） |
+| `langgraph-checkpoint-sqlite` | `>=3.1,<4` | 由 `uv.lock` 固定 | 可选（`persistence`） |
+| `deepagents` | `>=0.6,<1` | 由 `uv.lock` 固定 | 可选（`experimental`） |
+| `langgraph-cli[inmem]` | `>=0.4.31,<1` | 由 `uv.lock` 固定 | 可选（`server`） |
 
-升级流程：
+## 升级依赖的标准步骤
 
-1. 新分支更新兼容范围或执行 `uv lock --upgrade-package <name>`。
-2. `uv sync --frozen` 验证 fresh resolution。
-3. 运行 tests、fast eval、课程和站点门禁。
-4. 涉及模型或外部服务时单独运行 live suite，记录 UNKNOWN 和 ERROR。
-5. 更新本页锁定基线和 release passport。
+1. 在独立分支修改 `pyproject.toml` 或运行 `uv lock --upgrade-package <package>`。
+2. 运行 `uv sync --frozen` 确认干净环境可完整解析安装。
+3. 运行 `uv run agent-lab verify` 确认全部单测、类型检查、文档校验和 18 次离线评测通过。
+4. 如果改动涉及外部模型或云端服务，单独跑一次 live 测试并记录通过率、`UNKNOWN` 比例与报错率。
+5. 同步更新本页表格中的锁定版本说明。
 
-V1 的 `langchain-community==1.0.4` 无可解析版本，因此只保留历史，不再作为 V2 安装合同。
+> 注：早期 V1 教程中的 `langchain-community==1.0.4` 在 PyPI 上已无法正常解析，现已随 V1 归档至 `v1-legacy` 标签，不再作为当前仓库的依赖。
